@@ -1,4 +1,5 @@
 import logging
+import shutil
 import tarfile
 from pathlib import Path
 
@@ -89,6 +90,10 @@ class ReleaseStep(Step):
                     if f.name != "initramfs_root"  # skip unpacked tree
                 ],
             )
+            # A/B boards: the system image, also as an asset of its own
+            # (aember-fleet delivers it; doc/system-updates.md).
+            for image in package_dir.glob("*.aember-os"):
+                shutil.copy2(image, release_dir / image.name)
         else:
             log.warning("Package dir not found: %s", package_dir)
 

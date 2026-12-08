@@ -29,6 +29,12 @@ if [ -n "${AEMBER_CI_CACHE:-}" ]; then
   args+=(-v "$AEMBER_CI_CACHE:/home/dev/.cache")
 fi
 
+# A release key file under the repo (CI writes it on pushes to main): the
+# pack signs the system image with it.
+if [ -n "${AEMBER_PACKAGE_KEY:-}" ]; then
+  args+=(-e AEMBER_PACKAGE_KEY="$AEMBER_PACKAGE_KEY")
+fi
+
 if [ "${AEMBER_CI_DOCKER:-}" = 1 ]; then
   args+=(-v /var/run/docker.sock:/var/run/docker.sock
     --group-add "$(stat -c %g /var/run/docker.sock)")

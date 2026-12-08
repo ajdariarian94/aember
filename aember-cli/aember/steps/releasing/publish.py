@@ -7,7 +7,9 @@ Uploads what `aember release` wrote to build/release/<arch>/<type>/:
     <arch>/<type> dir holds a copy packed from the same resources/ tree,
   - the flashable disk images in build/release/images/ (Pi 4 SD card, x86-64
     USB stick, .img.xz + .sha256) and the Raspberry Pi Imager repository
-    (aember-rpi-imager.json + its icon), when `aember release` made them.
+    (aember-rpi-imager.json + its icon), when `aember release` made them,
+  - the Release builds' system images (aember-os-<arch>-v<V>.aember-os, A/B
+    boards), each signed by a key in its board's etc/aember/keys.
 
 Before anything is uploaded the step checks that every overlay tarball still
 matches its .sha256 and that HEAD is pushed to origin. The tag v<VERSION> is
@@ -27,6 +29,8 @@ from aember.utils.runner import CommandRunner
 
 from .get_version_from_cmake import get_version_from_cmake
 from .images import release_images
+from aember.utils import system_image
+from aember.utils.aember_package import PackageError, load_keys
 from aember.utils.download import sha256_file
 
 log = logging.getLogger("aember.publish")
@@ -85,7 +89,27 @@ class PublishRelease(Step):
             overlay,
             overlay.with_name(overlay.name + ".sha256"),
             *images,
+            *self._system_images(root, rel, version),
         ]
+
+    @staticmethod
+    def _system_images(root: Path, rel: Path, version: str) -> list[Path]:
+        """The Release builds' system images (A/B boards), each signed by a
+        key its board trusts: a device refuses anything else (unless it
+        allows unsigned ones), so an unsigned one is never published."""
+        images = sorted(rel.glob(f"*/Release/aember-os-*-v{version}.aember-os"))
+        for image in images:
+            arch = image.parent.parent.name
+            keys_dir = root / "resources" / arch / "rootfs" / "etc" / "aember" / "keys"
+            try:
+                signed_by = system_image.verify(image, load_keys(keys_dir))
+            except PackageError as e:
+                raise RuntimeError(
+                    f"{image.name}: {e}. Pack with AEMBER_PACKAGE_KEY set to the "
+                    "release key (aember-release.key)"
+                ) from e
+            log.info("%s: signed by %s", image.name, signed_by)
+        return images
 
     # ------------------------------------------------------------------
     # Checks and GitHub
