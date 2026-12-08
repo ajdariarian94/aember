@@ -21,6 +21,7 @@ import logging
 import math
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 from aember.core.context import Context
@@ -30,7 +31,6 @@ from .rootfs import (
     SIZE_EXTRA_MB,
     SIZE_MARGIN,
     _tree_size,
-    mkfs_ext4,
     run_guestfish,
     tar_in_commands,
 )
@@ -126,6 +126,19 @@ def initial_state(version: str) -> dict:
     }
 
 
+def new_ext4(path: Path, size_mb: int, label: str) -> None:
+    """An empty ext4 file system in the (sparse) file @p path. Inode tables
+    and journal are written now, like rootfs.mkfs_ext4: no ext4lazyinit
+    writes on the device's first boot."""
+    with path.open("wb") as f:
+        f.truncate(size_mb * 1024 * 1024)
+    subprocess.run(
+        ["mke2fs", "-F", "-q", "-t", "ext4", "-E",
+         "lazy_itable_init=0,lazy_journal_init=0", "-L", label, str(path)],
+        check=True,
+    )  # fmt: skip
+
+
 def signing_seed() -> bytes | None:
     key = os.environ.get("AEMBER_PACKAGE_KEY")
     if not key:
@@ -169,70 +182,68 @@ def create_ab_images(
             f"{data_mb} MB (data_size_mb in {UPDATE_JSON})"
         )
 
-    # Slot a's file system on its own: the system image, and the disk's p1.
+    # Slot a's and the data partition's file systems, each in a file of its
+    # own (slot a's is also the system image). mke2fs runs here on the
+    # files, not in the libguestfs appliance: there a whole disk's name
+    # isn't guestfish's (it was /dev/sdb on CI). guestfish then fills them
+    # (tar-in: files owned by root).
     slot_img = package_dir / "aember-slot.img"
-    with slot_img.open("wb") as f:
-        f.truncate(rootfs_mb * 1024 * 1024)
-    tars = package_dir / "slot-tars"
-    script = [
-        f"add {slot_img}",
-        "run",
-        mkfs_ext4("/dev/sda", "aember-root"),
-        "mount /dev/sda /",
+    data_img = package_dir / "aember-data.img"
+    fill = [
+        (slot_img, rootfs_mb, "aember-root", trees),
+        (data_img, data_mb, "aember-data", [data_root]),
     ]
-    script += tar_in_commands(trees, tars)
-    script += ["umount /", "exit"]
-    log.info("Building the system file system (%d MB)", rootfs_mb)
     try:
-        run_guestfish(script, what=str(slot_img))
-    finally:
-        shutil.rmtree(tars, ignore_errors=True)
+        for image_file, mb, label, contents in fill:
+            new_ext4(image_file, mb, label)
+            tars = package_dir / f"{label}-tars"
+            script = [f"add {image_file}", "run", "mount /dev/sda /"]
+            script += tar_in_commands(contents, tars)
+            script += ["umount /", "exit"]
+            log.info("Building the %s file system (%d MB)", label, mb)
+            try:
+                run_guestfish(script, what=str(image_file))
+            finally:
+                shutil.rmtree(tars, ignore_errors=True)
 
-    # The disk: GPT, a, b, data.
-    disk = package_dir / "aember-rootfs.img"
-    total_mb = 2 * GPT_ALIGN_MB + 2 * slot_mb + data_mb
-    with disk.open("wb") as f:
-        f.truncate(total_mb * 1024 * 1024)
-    start = GPT_ALIGN_MB * SECTORS_PER_MB
-    parts = []
-    for name, mb in (
-        ("aember-a", slot_mb),
-        ("aember-b", slot_mb),
-        ("aember-data", data_mb),
-    ):
-        end = start + mb * SECTORS_PER_MB - 1
-        parts.append((name, start, end))
-        start = end + 1
-    tars = package_dir / "data-tars"
-    script = [
-        f"add {disk}",
-        f"add {slot_img} readonly:true",
-        "run",
-        "part-init /dev/sda gpt",
-    ]
-    for i, (name, first, last) in enumerate(parts, start=1):
-        script += [
-            f"part-add /dev/sda p {first} {last}",
-            f"part-set-name /dev/sda {i} {name}",
+        # The disk: GPT, a, b, data; the file systems copied in.
+        disk = package_dir / "aember-rootfs.img"
+        total_mb = 2 * GPT_ALIGN_MB + 2 * slot_mb + data_mb
+        with disk.open("wb") as f:
+            f.truncate(total_mb * 1024 * 1024)
+        start = GPT_ALIGN_MB * SECTORS_PER_MB
+        script = [
+            f"add {disk}",
+            f"add {slot_img} readonly:true",
+            f"add {data_img} readonly:true",
+            "run",
+            "part-init /dev/sda gpt",
         ]
-    script += [
-        "copy-device-to-device /dev/sdb /dev/sda1",
-        mkfs_ext4("/dev/sda3", "aember-data"),
-        "mount /dev/sda3 /",
-    ]
-    script += tar_in_commands([data_root], tars)
-    script += ["umount /", "exit"]
-    log.info(
-        "Building the A/B disk (%d MB: 2 x %d MB slots, %d MB data) at %s",
-        total_mb,
-        slot_mb,
-        data_mb,
-        disk,
-    )
-    try:
+        for i, (name, mb) in enumerate(
+            (("aember-a", slot_mb), ("aember-b", slot_mb), ("aember-data", data_mb)),
+            start=1,
+        ):
+            end = start + mb * SECTORS_PER_MB - 1
+            script += [
+                f"part-add /dev/sda p {start} {end}",
+                f"part-set-name /dev/sda {i} {name}",
+            ]
+            start = end + 1
+        script += [
+            "copy-device-to-device /dev/sdb /dev/sda1",
+            "copy-device-to-device /dev/sdc /dev/sda3",
+            "exit",
+        ]
+        log.info(
+            "Building the A/B disk (%d MB: 2 x %d MB slots, %d MB data) at %s",
+            total_mb,
+            slot_mb,
+            data_mb,
+            disk,
+        )
         run_guestfish(script, what=str(disk))
     finally:
-        shutil.rmtree(tars, ignore_errors=True)
+        data_img.unlink(missing_ok=True)
 
     image = package_dir / system_image.file_name(ctx.architecture, version)
     seed = signing_seed()
