@@ -9,6 +9,7 @@ from pathlib import Path
 from aember.config.kernel import KERNEL_QUIET
 from aember.core.context import Context
 from aember.core.step import Step
+from aember.steps.packaging.system import is_ab_disk
 
 log = logging.getLogger("aember.launch")
 
@@ -28,6 +29,11 @@ class QemuProfile:
     root: str  # kernel append root=...
     display: tuple[str, ...] = ()  # display args — empty = headless
 
+    def root_arg(self, rootfs: str) -> str:
+        """root=... for a one-partition image; `aember.ab` for an A/B disk
+        (the initramfs finds its partitions by name)."""
+        return "aember.ab" if is_ab_disk(Path(rootfs)) else self.root
+
     def base_cmd(
         self, kernel: str, initrd: str, rootfs: str, kernel_args: str = ""
     ) -> list[str]:
@@ -46,7 +52,7 @@ class QemuProfile:
             "-drive",
             f"file={rootfs},{self.drive}",
             "-append",
-            f"{self.console} {self.root} rw rootwait {KERNEL_QUIET} "
+            f"{self.console} {self.root_arg(rootfs)} rw rootwait {KERNEL_QUIET} "
             f"{kernel_args}".rstrip(),
             "-netdev",
             "user,id=net0",

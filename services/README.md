@@ -8,6 +8,7 @@ aember's own network and container handling are services too:
 |---------------|---------------------|------------------------------------------------------|
 | `netd/`       | `aember-netd`       | Interfaces (DHCP/static), DNS, connectivity status   |
 | `containerd/` | `aember-containerd` | LXC containers from `containers.json`, their bridges |
+| `updated/`    | `aember-updated`    | System updates on A/B slots (doc/system-updates.md)  |
 
 A board that doesn't list a service doesn't get it: `aember app pack` only
 puts the services named in `services.json` into the image. A device can

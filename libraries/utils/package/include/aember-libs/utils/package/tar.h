@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include <aember-libs/utils/package/package.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -55,7 +57,8 @@ class Sink {
 /// Feed the tar's bytes in pieces of any size; Finish() at the end.
 class TarReader {
  public:
-  explicit TarReader(Sink& sink) : sink_(sink) {}
+  explicit TarReader(Sink& sink, const Kind& kind = kContainer)
+      : sink_(sink), kind_(kind) {}
 
   std::expected<void, std::string> Feed(std::span<const std::uint8_t> data);
   /// The tar ended properly (end blocks after the three members).
@@ -63,10 +66,12 @@ class TarReader {
 
  private:
   std::expected<void, std::string> Header();
+  [[nodiscard]] std::string EndsEarly() const;
 
   enum class State { kHeader, kData, kPadding, kEnd };
 
   Sink& sink_;
+  const Kind& kind_;
   State state_{State::kHeader};
   std::array<std::uint8_t, kTarBlock> block_{};
   std::size_t block_fill_{0};

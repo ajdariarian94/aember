@@ -106,6 +106,7 @@ add_library(
   ${AEMBER_ROOT}/libraries/service-manager/src/dependency-resolver.cpp
   ${AEMBER_ROOT}/libraries/utils/config/src/config-file-parser.cpp
   ${AEMBER_ROOT}/libraries/utils/ipc/src/channel.cpp
+  ${AEMBER_ROOT}/libraries/utils/ipc/src/control-socket.cpp
   ${AEMBER_ROOT}/libraries/utils/logging/src/logging.cpp
   ${AEMBER_ROOT}/libraries/utils/module/src/module-parser.cpp
   ${AEMBER_ROOT}/libraries/utils/netlink/src/netlink.cpp
@@ -113,6 +114,7 @@ add_library(
   ${AEMBER_ROOT}/libraries/utils/package/src/package.cpp
   ${AEMBER_ROOT}/libraries/utils/package/src/tar.cpp
   ${AEMBER_ROOT}/libraries/utils/package/src/writer.cpp
+  ${AEMBER_ROOT}/libraries/utils/slots/src/slots.cpp
   ${AEMBER_ROOT}/third_party/monocypher/monocypher.c
   ${AEMBER_ROOT}/third_party/monocypher/monocypher-ed25519.c
   ${AEMBER_ROOT}/libraries/utils/process/src/process-config-parser.cpp
@@ -121,6 +123,7 @@ add_library(
   ${AEMBER_ROOT}/services/containerd/src/start-graph.cpp
   ${AEMBER_ROOT}/services/netd/src/dhcp-client.cpp
   ${AEMBER_ROOT}/services/netd/src/network-manager.cpp
+  ${AEMBER_ROOT}/services/updated/src/updated.cpp
 )
 target_compile_options(
   aember-fuzzed
@@ -138,8 +141,10 @@ foreach (
   libraries/utils/netlink
   libraries/utils/package
   libraries/utils/process
+  libraries/utils/slots
   services/containerd
   services/netd
+  services/updated
 )
   target_include_directories(
     aember-fuzzed
@@ -177,6 +182,7 @@ set(AEMBER_FUZZ_TARGETS
     fuzz_network_json
     fuzz_package
     fuzz_services_json
+    fuzz_slots
     fuzz_status
 )
 foreach (

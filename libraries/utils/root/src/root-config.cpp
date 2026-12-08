@@ -26,8 +26,10 @@ void RootConfig::ParseFromProcCmdline(const std::string& path) {
 
   std::istringstream iss(line);
   std::string token;
+  bool ab = false;  // A/B slots: the root is chosen by name, not root=
 
   while (iss >> token) {
+    if (token == "aember.ab" || token == "aember.ab=1") ab = true;
     auto pos = token.find('=');
     if (pos == std::string::npos) continue;
 
@@ -43,7 +45,7 @@ void RootConfig::ParseFromProcCmdline(const std::string& path) {
     }
   }
 
-  if (device.empty()) {
+  if (device.empty() && !ab) {
     throw std::runtime_error("Kernel parameter 'root=' is missing");
   }
 

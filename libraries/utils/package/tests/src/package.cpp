@@ -116,6 +116,7 @@ TEST(PackageNameTest, ValidNames) {
                           "x.new",
                           "containers",
                           "packages",
+                          "system",
                           "with space"}) {
     EXPECT_FALSE(pkg::ValidName(bad)) << bad;
   }

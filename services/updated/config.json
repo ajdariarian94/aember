@@ -1,0 +1,11 @@
+{
+  "name": "aember-updated",
+  "description": "System updates on A/B slots: writes, tries, commits (services/updated)",
+  "executable": "/usr/bin/aember-updated",
+  "ipc": true,
+  "ready_timeout_ms": 10000,
+  "restart_on_failure": true,
+  "max_restarts": 0,
+  "restart_delay_ms": 2000,
+  "stop_timeout_ms": 10000
+}

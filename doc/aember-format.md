@@ -66,7 +66,7 @@ aember package inspect app.aember --keys resources/x64-poky-linux/rootfs/etc/aem
 
 `name` must be the package's file name without `.aember`:
 `[a-z0-9][a-z0-9._-]*`, at most 64 characters, not ending in `.prev` or
-`.new`, not `containers` or `packages`. The settings are those of a
+`.new`, not `containers`, `packages` or `system`. The settings are those of a
 container described in `doc/configuration.md`; `command` is what used to be
 `container.args`. Which containers a board starts, and in which order, is
 not in the package: that is the board's `containers.json`.

@@ -52,21 +52,25 @@ std::string PublicKeyText(const PublicKeyBytes& key) {
   return out;
 }
 
-std::vector<std::uint8_t> MakeTar(std::string_view config, std::string_view lxc,
-                                  std::string_view image) {
+std::vector<std::uint8_t> MakeTar(
+    std::span<const std::pair<std::string_view, std::string_view>> members) {
   std::vector<std::uint8_t> tar;
-  const auto add = [&](std::string_view name, std::string_view data) {
+  for (const auto& [name, data] : members) {
     const auto header = TarHeader(name, data.size());
     tar.insert(tar.end(), header.begin(), header.end());
     tar.insert(tar.end(), data.begin(), data.end());
     tar.resize(tar.size() +
                ((kTarBlock - (data.size() % kTarBlock)) % kTarBlock));
-  };
-  add(kConfigFile, config);
-  add(kLxcFile, lxc);
-  add(kImageFile, image);
+  }
   tar.resize(tar.size() + (2 * kTarBlock));  // the end
   return tar;
+}
+
+std::vector<std::uint8_t> MakeTar(std::string_view config, std::string_view lxc,
+                                  std::string_view image) {
+  const std::array<std::pair<std::string_view, std::string_view>, 3> members{
+      {{kConfigFile, config}, {kLxcFile, lxc}, {kImageFile, image}}};
+  return MakeTar(members);
 }
 
 std::expected<std::vector<std::uint8_t>, std::string> Compress(
@@ -88,7 +92,8 @@ std::expected<std::vector<std::uint8_t>, std::string> Compress(
 }
 
 std::vector<std::uint8_t> Seal(const std::vector<std::uint8_t>& payload,
-                               const std::optional<KeyPair>& key) {
+                               const std::optional<KeyPair>& key,
+                               std::string_view context) {
   Footer footer;
   footer.payload_size = payload.size();
   crypto_sha512(footer.digest.data(), payload.data(), payload.size());
@@ -98,7 +103,7 @@ std::vector<std::uint8_t> Seal(const std::vector<std::uint8_t>& payload,
     std::array<std::uint8_t, 64> secret{};
     PublicKeyBytes pub{};
     crypto_ed25519_key_pair(secret.data(), pub.data(), seed.data());
-    const auto message = SignedMessage(footer);
+    const auto message = SignedMessage(footer, context);
     crypto_ed25519_sign(
         footer.signature.data(), secret.data(), message.data(), message.size());
     crypto_wipe(secret.data(), secret.size());

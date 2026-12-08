@@ -28,6 +28,7 @@ from aember.steps.packaging.rootfs import (
     run_guestfish,
     tar_in_commands,
 )
+from aember.steps.packaging.system import var_lib_tree
 from aember.steps.releasing.get_version_from_cmake import get_version_from_cmake
 from aember.utils.download import fetch_pinned
 
@@ -100,6 +101,7 @@ class RpiImageStep(Step):
                     + _tree_size(services_root)
                     + _tree_size(packages_root)
                     + _tree_size(notices_root)
+                    + _tree_size(var_lib_tree(package_dir))
                     + _tree_size(overlay)
                 )
                 / (1024 * 1024)
@@ -134,7 +136,14 @@ class RpiImageStep(Step):
             mkfs_ext4("/dev/sda2", rpi.ROOT_LABEL),
             "mount /dev/sda2 /",
             *tar_in_commands(
-                [initramfs_root, services_root, packages_root, notices_root, overlay],
+                [
+                    initramfs_root,
+                    services_root,
+                    packages_root,
+                    notices_root,
+                    overlay,
+                    var_lib_tree(package_dir),
+                ],
                 tars,
             ),
             "umount /",

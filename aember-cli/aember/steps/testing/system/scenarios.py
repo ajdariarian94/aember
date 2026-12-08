@@ -30,8 +30,9 @@ from pathlib import Path
 
 from aember.steps.launching.launch import QemuProfile
 from aember.steps.packaging.rootfs import run_guestfish, tar_in_commands
+from aember.steps.packaging.system import is_ab_disk
 from aember.steps.testing.system.vm import Vm, vm_command
-from aember.utils import aember_package, ed25519
+from aember.utils import aember_package, ed25519, system_image
 
 log = logging.getLogger("aember.systemtest")
 
@@ -40,6 +41,18 @@ log = logging.getLogger("aember.systemtest")
 PACKAGES_DIR = Path("var/lib/aember/packages")
 INSTALL_DIR = Path("var/lib/aember")
 CONTAINERS_JSON = "etc/aember/containers.json"
+# On an A/B disk (doc/system-updates.md) var/lib is the data partition.
+SYSTEM_PARTITION = "/dev/sda1"
+DATA_PARTITION = "/dev/sda3"
+VAR_LIB = "/var/lib"
+
+
+def partition_of(path: str, image: Path) -> tuple[str, str]:
+    """(device, path on it) of @p path (absolute, in the running system) in
+    @p image: var/lib is on the data partition of an A/B disk."""
+    if is_ab_disk(image) and (path == VAR_LIB or path.startswith(VAR_LIB + "/")):
+        return DATA_PARTITION, path[len(VAR_LIB) :] or "/"
+    return SYSTEM_PARTITION, path
 
 
 @dataclass
@@ -86,14 +99,16 @@ class System:
         only); None if it isn't there."""
         image = image or self.rootfs
 
+        device, inner = partition_of(path, image)
+
         def guestfish(command: str) -> str:
-            script = [f"add-ro {image}", "run", "mount-ro /dev/sda1 /", command]
+            script = [f"add-ro {image}", "run", f"mount-ro {device} /", command]
             return run_guestfish(script, what=f"{path} in {image}", read_only=True)
 
         # Two runs: a failed `cat` is an error even with guestfish's "-".
-        if guestfish(f'is-file "{path}"').strip() != "true":
+        if guestfish(f'is-file "{inner}"').strip() != "true":
             return None
-        return guestfish(f'cat "{path}"')
+        return guestfish(f'cat "{inner}"')
 
     def image_copy_out(self, path: str, dest: Path, image: Path | None = None) -> Path:
         """Copy file @p path out of the image (e.g. a container image to
@@ -101,12 +116,13 @@ class System:
         repository (guestfish's `docker run` sees only that)."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.unlink(missing_ok=True)
+        device, inner = partition_of(path, image or self.rootfs)
         run_guestfish(
             [
                 f"add-ro {image or self.rootfs}",
                 "run",
-                "mount-ro /dev/sda1 /",
-                f'download "{path}" "{dest}"',
+                f"mount-ro {device} /",
+                f'download "{inner}" "{dest}"',
             ],
             what=f"{path} in {image or self.rootfs}",
             read_only=True,
@@ -125,13 +141,25 @@ class System:
             ["cp", "--sparse=always", str(self.rootfs), str(image)], check=True
         )
         tars = self.log_dir / f"{label}-tars"
-        script = [f"add {image}", "run", "mount /dev/sda1 /"]
-        script += tar_in_commands([tree], tars)
+        script = [f"add {image}", "run", f"mount {SYSTEM_PARTITION} /"]
+        var_lib = tree / VAR_LIB.lstrip("/")
+        data_tree = self.log_dir / f"{label}-data-tree"
+        shutil.rmtree(data_tree, ignore_errors=True)
+        if is_ab_disk(image) and var_lib.is_dir():
+            # var/lib goes onto the data partition.
+            shutil.move(str(var_lib), str(data_tree))
+            var_lib.mkdir()
+            script += tar_in_commands([tree], tars)
+            script += ["umount /", f"mount {DATA_PARTITION} /"]
+            script += tar_in_commands([data_tree], tars.with_name(tars.name + "-data"))
+        else:
+            script += tar_in_commands([tree], tars)
         script += ["umount /", "exit"]
         try:
             run_guestfish(script, what=str(image))
         finally:
             shutil.rmtree(tars, ignore_errors=True)
+            shutil.rmtree(tars.with_name(tars.name + "-data"), ignore_errors=True)
         return image
 
     def image_with_files(self, files: Mapping[str, str | bytes], label: str) -> Path:
@@ -238,7 +266,12 @@ class System:
         path = f"{INSTALL_DIR}/{name}/config.json"
         if overlay.is_dir():
             file = overlay / path
-            return json.loads(file.read_text()) if file.exists() else {}
+            # A/B: the pack moved var/lib into data_root.
+            data = self.package_dir / "data_root" / path.removeprefix("var/lib/")
+            for f in (file, data):
+                if f.exists():
+                    return json.loads(f.read_text())
+            return {}
         text = self.image_file(f"/{path}")
         return json.loads(text) if text else {}
 
@@ -548,3 +581,168 @@ def package_install(system: System) -> None:
         code, _ = vm.run(f"test -e /{INSTALL_DIR}/rogue")
         if code == 0:
             raise vm.fail("the unsigned package was installed")
+
+
+# ---------------------------------------------------------------------------
+# A/B system updates (doc/system-updates.md)
+# ---------------------------------------------------------------------------
+
+UPDATES_DIR = "/var/lib/aember-updates"
+
+
+def _system_image(system: System) -> Path:
+    images = sorted(system.package_dir.glob(f"*{system_image.EXTENSION}"))
+    if not is_ab_disk(system.rootfs) or not images:
+        raise AssertionError(
+            "not an A/B image: the board needs etc/aember/update.json "
+            "(doc/system-updates.md)"
+        )
+    return images[0]
+
+
+def derived_system_image(
+    system: System,
+    label: str,
+    version: str,
+    remove: Sequence[str] = (),
+    source_disk: Path | None = None,
+) -> Path:
+    """A system image (.aember-os) for an update test: the packed one, or
+    slot a of @p source_disk (an A/B disk a test set up, e.g. with more
+    configs), with another version in /etc/aember/release.json and
+    @p remove'd files (to break it); signed with the test key
+    (TEST_KEY_SEED; boards with allow_unsigned take it anyway)."""
+    work = system.log_dir / f"{label}-work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    rootfs = work / "rootfs.img"
+    manifest = system_image.read_manifest(_system_image(system))
+    if source_disk is None:
+        system_image.extract_rootfs(_system_image(system), rootfs)
+    else:
+        run_guestfish(
+            [f"add-ro {source_disk}", "run", f"download {SYSTEM_PARTITION} {rootfs}"],
+            what=str(rootfs),
+            read_only=True,
+        )
+    release = work / "release.json"
+    release.write_text(json.dumps({"version": version, "arch": manifest["arch"]}))
+    script = [
+        f"add {rootfs}",
+        "run",
+        "mount /dev/sda /",
+        f"upload {release} /etc/aember/release.json",
+    ]
+    script += [f"rm {path}" for path in remove]
+    script += ["umount /", "exit"]
+    run_guestfish(script, what=str(rootfs))
+    out = work / system_image.file_name(manifest["arch"], version)
+    system_image.write(out, version, manifest["arch"], rootfs, TEST_KEY_SEED)
+    rootfs.unlink()
+    return out
+
+
+def _disk_with_update(system: System, label: str, update: Path) -> Path:
+    public = aember_package.public_key_text(ed25519.public_key(TEST_KEY_SEED))
+    return system.image_with_files(
+        {
+            f"{UPDATES_DIR}/{update.name}": update.read_bytes(),
+            "/etc/aember/keys/systemtest.pub": public,
+        },
+        label,
+    )
+
+
+def _install_and_reboot(system: System, vm: Vm, update: Path, version: str) -> None:
+    vm.wait_ready(UP_TIMEOUT)
+    vm.open_shell()
+    wait_all_running(system, vm)
+    vm.sh(f"aember-updated install {UPDATES_DIR}/{update.name}", timeout=300)
+    status = json.loads(vm.sh("aember-updated status"))
+    trial = status.get("trial") or {}
+    if trial.get("slot") != "b" or status["slots"]["b"]["version"] != version:
+        raise vm.fail(f"no trial of {version} in slot b: {status}")
+    start = vm.console.mark()
+    vm.send("(sleep 1; aember-updated reboot) & exit\n")
+    vm.wait_for(r"reboot: Restarting system", 90, start, what="the reboot")
+    vm.wait_exit(30)
+
+
+@scenario(
+    "ab-update",
+    "aember-updated writes a signed system image to slot b; the next boot "
+    "tries it and, once healthy, commits it",
+)
+def ab_update(system: System) -> None:
+    version = "9.9.9-update"
+    update = derived_system_image(system, "ab-update", version)
+    disk = _disk_with_update(system, "ab-update", update)
+    with system.boot(rootfs=disk, snapshot=False) as vm:
+        _install_and_reboot(system, vm, update, version)
+    with system.boot(rootfs=disk, snapshot=False) as vm:
+        vm.wait_for(
+            r"A/B: booting slot b \(9\.9\.9-update\), trial",
+            60,
+            what="the trial boot of slot b",
+        )
+        vm.wait_ready(UP_TIMEOUT)
+        vm.open_shell()
+        wait_all_running(system, vm)
+        release = json.loads(vm.sh("cat /etc/aember/release.json"))
+        if release.get("version") != version:
+            raise vm.fail(f"running {release}, not {version}")
+
+        def committed() -> dict | None:
+            s = json.loads(vm.sh("aember-updated status"))
+            return s if s.get("primary") == "b" and not s.get("trial") else None
+
+        status = vm.wait_until(committed, 120, "the commit of slot b")
+        if status["slots"]["b"]["state"] != "good":
+            raise vm.fail(f"slot b isn't good after the commit: {status}")
+        # The data partition stayed: the containers run as before.
+        if vm.run("ls /var/lib/aember/packages")[0] != 0:
+            raise vm.fail("the data partition isn't /var/lib")
+
+
+@scenario(
+    "ab-rollback",
+    "A system image whose PID 1 can't start: each trial boot fails and "
+    "reboots; when the tries are used up the old system boots again",
+)
+def ab_rollback(system: System) -> None:
+    version = "9.9.9-broken"
+    update = derived_system_image(
+        system, "ab-rollback", version, remove=["/usr/bin/aember"]
+    )
+    disk = _disk_with_update(system, "ab-rollback", update)
+    with system.boot(rootfs=disk, snapshot=False) as vm:
+        _install_and_reboot(system, vm, update, version)
+    tries = json.loads(system.image_file("/etc/aember/update.json", disk) or "{}").get(
+        "max_tries", 3
+    )
+    for attempt in range(tries):
+        with system.boot(rootfs=disk, snapshot=False) as vm:
+            vm.wait_for(
+                r"A/B: booting slot b \(9\.9\.9-broken\), trial",
+                60,
+                what=f"trial boot {attempt + 1} of slot b",
+            )
+            vm.wait_for(
+                r"The trial system failed to start; rebooting",
+                60,
+                what="the failed trial's reboot",
+            )
+            vm.wait_exit(60)
+    with system.boot(rootfs=disk, snapshot=False) as vm:
+        vm.wait_for(r"A/B: booting slot a", 60, what="the boot of slot a")
+        vm.wait_ready(UP_TIMEOUT)
+        vm.open_shell()
+        wait_all_running(system, vm)
+        status = json.loads(vm.sh("aember-updated status"))
+        if (
+            status.get("primary") != "a"
+            or status.get("trial")
+            or status["slots"]["b"]["state"] != "bad"
+            or status.get("last_event") != f"rolled back {version}"
+        ):
+            raise vm.fail(f"no rollback in the state: {status}")

@@ -35,6 +35,7 @@ target_link_libraries(
   PUBLIC aember-libs::mount-manager
          aember-libs::utils::logging
          aember-libs::utils::root
+         aember-libs::utils::slots
 )
 
 set_target_properties(

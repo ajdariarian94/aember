@@ -9,6 +9,7 @@
  */
 
 #include <aember-libs/root-manager/root-manager.h>
+#include <aember-libs/utils/slots/slots.h>
 
 #include <fmt/format.h>
 
@@ -20,6 +21,7 @@
 #include <optional>
 #include <system_error>
 #include <thread>
+#include <tuple>
 
 #include <dirent.h>
 #include <errno.h>
@@ -60,6 +62,141 @@ bool RootManager::PerformPivot(const RootConfig& config) {
 
   if (!MountRealRoot(config)) { return false; }
   return PivotToNewRoot();
+}
+
+namespace {
+
+/// The trial's slot (a copy: transform() of a member pointer would make an
+/// optional of a reference).
+std::string TrialSlot(const aember::utils::slots::Trial& t) {
+  return t.slot;
+}
+
+}  // namespace
+
+bool RootManager::PerformAbPivot(const RootConfig& config) {
+  namespace slots = aember::utils::slots;
+  log_.info("A/B slots: choosing the system to boot");
+
+  if (mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0) {
+    log_.error("Failed to set MS_PRIVATE: {}",
+               std::system_category().message(errno));
+    return false;
+  }
+
+  const auto data = WaitForPartition(slots::kPartitionData);
+  if (data.empty()) {
+    log_.error("No partition named {}", slots::kPartitionData);
+    return false;
+  }
+  if (!MountAt(data, kDataMount, config)) return false;
+
+  const auto state_path = fmt::format("{}/{}", kDataMount, slots::kStateFile);
+  slots::State state;
+  if (auto loaded = slots::Load(state_path); !loaded) {
+    // Never happens with atomic saves, short of a broken disk. Booting the
+    // primary we can't know is worse than booting slot a: a is either the
+    // committed system or the previous one.
+    log_.error("A/B state unreadable ({}); starting over with slot a",
+               loaded.error());
+    state = slots::Fresh();
+  } else if (std::optional<slots::State>& found = *loaded; found) {
+    state = std::move(*found);
+  } else {
+    log_.info("No A/B state yet: slot a");
+    state = slots::Fresh();
+  }
+
+  auto slot = slots::ChooseBoot(state);
+  log_.info("A/B: booting slot {} ({}){}",
+            slot,
+            state.Info(slot).version.empty() ? "?" : state.Info(slot).version,
+            state.trial
+                .transform([](const slots::Trial& t) {
+                  return fmt::format(", trial, tries left after this: {}",
+                                     t.tries_left);
+                })
+                .value_or(""));
+  if (auto saved = slots::Save(state_path, state); !saved) {
+    // A trial that can't count its tries could loop forever: boot the
+    // primary instead.
+    log_.error("Cannot save the A/B state: {}", saved.error());
+    if (state.trial.transform(TrialSlot) == slot) {
+      slot = state.primary;
+      state.booted = slot;
+    }
+  }
+
+  new_root_path_ = config.new_root_path;
+  if (!mount_manager_->EnsureDirectory(new_root_path_)) {
+    log_.error("Failed to create {}", new_root_path_);
+    return false;
+  }
+  bool mounted = false;
+  for (int attempt = 0; attempt < 2 && !mounted; ++attempt) {
+    const auto device = WaitForPartition(slots::PartitionName(slot));
+    if (!device.empty() && MountAt(device, new_root_path_, config)) {
+      mounted = true;
+      break;
+    }
+    log_.error("Slot {} doesn't mount", slot);
+    auto next = slots::MountFailed(state, slot);
+    if (next.empty()) {
+      // The committed system itself: last resort, the other slot.
+      next = std::string{slots::Other(slot)};
+      state.booted = next;
+    }
+    std::ignore = slots::Save(state_path, state);
+    slot = next;
+  }
+  if (!mounted) return false;
+  trial_boot_ = state.trial.transform(TrialSlot) == slot;
+
+  // The data partition becomes the system's /var/lib.
+  const auto var_lib = fmt::format("{}/var/lib", new_root_path_);
+  if (!mount_manager_->EnsureDirectory(var_lib) ||
+      ::mount(kDataMount, var_lib.c_str(), nullptr, MS_MOVE, nullptr) != 0) {
+    log_.error("Cannot move the data partition to {}: {}",
+               var_lib,
+               std::system_category().message(errno));
+    return false;
+  }
+  return PivotToNewRoot();
+}
+
+bool RootManager::MountAt(const std::string& device, const std::string& target,
+                          const RootConfig& config) {
+  if (!mount_manager_->EnsureDirectory(target)) {
+    log_.error("Failed to create {}", target);
+    return false;
+  }
+  const char* options =
+      config.mount_options.empty() ? nullptr : config.mount_options.c_str();
+  log_.info("Mounting {} on {} (type={})", device, target, config.fstype);
+  if (::mount(
+          device.c_str(), target.c_str(), config.fstype.c_str(), 0, options) !=
+      0) {
+    log_.error("Failed to mount {}: {}",
+               device,
+               std::system_category().message(errno));
+    return false;
+  }
+  return true;
+}
+
+std::string RootManager::WaitForPartition(std::string_view name) {
+  const auto deadline = std::chrono::steady_clock::now() + root_wait_;
+  bool logged = false;
+  while (true) {
+    auto found = aember::utils::slots::FindPartition(name);
+    if (!found.empty()) return found;
+    if (std::chrono::steady_clock::now() >= deadline) return {};
+    if (!logged) {
+      log_.info("Waiting for partition {}", name);
+      logged = true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds{250});
+  }
 }
 
 bool RootManager::MountRealRoot(const RootConfig& config) {

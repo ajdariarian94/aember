@@ -2,22 +2,13 @@
  * @file control.cpp
  * @brief containerd's control socket (see control.h).
  */
+#include <aember-libs/utils/ipc/control-socket.h>
 #include <aember-libs/utils/logging/logging.h>
 #include <aember-services/containerd/control.h>
 
 #include <algorithm>
-#include <array>
-#include <cerrno>
-#include <cstring>
-#include <filesystem>
 #include <iterator>
 #include <string>
-#include <tuple>
-
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
-#include <unistd.h>
 
 namespace aember::containerd {
 
@@ -86,46 +77,14 @@ std::string AnswerControlRequest(std::string_view request,
 }
 
 int OpenControlSocket(const std::string& path) {
-  sockaddr_un addr{};
-  if (path.size() >= sizeof(addr.sun_path)) return -ENAMETOOLONG;
-  std::error_code ec;
-  const auto dir = std::filesystem::path{path}.parent_path();
-  std::filesystem::create_directories(dir, ec);
-  ::chmod(dir.c_str(), 0700);
-  ::unlink(path.c_str());
-
-  const int fd =
-      ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-  if (fd < 0) return -errno;
-  addr.sun_family = AF_UNIX;
-  path.copy(addr.sun_path, sizeof(addr.sun_path) - 1);
-  if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
-      ::listen(fd, 8) != 0) {
-    const int err = errno;
-    ::close(fd);
-    return -err;
-  }
-  return fd;
+  return aember::utils::ipc::OpenControlSocket(path);
 }
 
 bool ServeControlConnection(int listen_fd, ControlTarget& target) {
-  const int fd = ::accept4(listen_fd, nullptr, nullptr, SOCK_CLOEXEC);
-  if (fd < 0) return false;
-  // A client that connects and says nothing must not stall containerd.
-  timeval tv{2, 0};
-  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-  ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-
-  std::array<char, 4096> buf{};
-  const ssize_t n = ::recv(fd, buf.data(), buf.size(), 0);
-  const auto out =
-      n <= 0 ? Error("no request").dump()
-             : AnswerControlRequest(
-                   std::string_view{buf.data(), static_cast<std::size_t>(n)},
-                   target);
-  std::ignore = ::send(fd, out.data(), out.size(), MSG_NOSIGNAL);
-  ::close(fd);
-  return true;
+  return aember::utils::ipc::ServeControlConnection(
+      listen_fd, [&](std::string_view request) {
+        return AnswerControlRequest(request, target);
+      });
 }
 
 }  // namespace aember::containerd
