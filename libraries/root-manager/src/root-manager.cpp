@@ -64,6 +64,16 @@ bool RootManager::PerformPivot(const RootConfig& config) {
   return PivotToNewRoot();
 }
 
+namespace {
+
+/// The trial's slot (a copy: transform() of a member pointer would make an
+/// optional of a reference).
+std::string TrialSlot(const aember::utils::slots::Trial& t) {
+  return t.slot;
+}
+
+}  // namespace
+
 bool RootManager::PerformAbPivot(const RootConfig& config) {
   namespace slots = aember::utils::slots;
   log_.info("A/B slots: choosing the system to boot");
@@ -90,25 +100,28 @@ bool RootManager::PerformAbPivot(const RootConfig& config) {
     log_.error("A/B state unreadable ({}); starting over with slot a",
                loaded.error());
     state = slots::Fresh();
-  } else if (!loaded->has_value()) {
+  } else if (std::optional<slots::State>& found = *loaded; found) {
+    state = std::move(*found);
+  } else {
     log_.info("No A/B state yet: slot a");
     state = slots::Fresh();
-  } else {
-    state = std::move(**loaded);
   }
 
   auto slot = slots::ChooseBoot(state);
   log_.info("A/B: booting slot {} ({}){}",
             slot,
             state.Info(slot).version.empty() ? "?" : state.Info(slot).version,
-            state.trial ? fmt::format(", trial, tries left after this: {}",
-                                      state.trial->tries_left)
-                        : "");
+            state.trial
+                .transform([](const slots::Trial& t) {
+                  return fmt::format(", trial, tries left after this: {}",
+                                     t.tries_left);
+                })
+                .value_or(""));
   if (auto saved = slots::Save(state_path, state); !saved) {
     // A trial that can't count its tries could loop forever: boot the
     // primary instead.
     log_.error("Cannot save the A/B state: {}", saved.error());
-    if (state.trial && slot == state.trial->slot) {
+    if (state.trial.transform(TrialSlot) == slot) {
       slot = state.primary;
       state.booted = slot;
     }
@@ -137,7 +150,7 @@ bool RootManager::PerformAbPivot(const RootConfig& config) {
     slot = next;
   }
   if (!mounted) return false;
-  trial_boot_ = state.trial.has_value() && state.trial->slot == slot;
+  trial_boot_ = state.trial.transform(TrialSlot) == slot;
 
   // The data partition becomes the system's /var/lib.
   const auto var_lib = fmt::format("{}/var/lib", new_root_path_);

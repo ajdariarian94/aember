@@ -219,7 +219,7 @@ std::expected<std::string, std::string> BeginWrite(State& state) {
     return std::unexpected("the running system (slot " + state.booted +
                            ") isn't the committed one");
   }
-  const std::string slot{Other(state.booted)};
+  std::string slot{Other(state.booted)};
   state.Info(slot) = SlotInfo{SlotState::kWriting, {}};
   return slot;
 }

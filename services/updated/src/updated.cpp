@@ -13,6 +13,7 @@
 #include <aember-libs/utils/package/install.h>
 #include <aember-services/updated/updated.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <climits>
@@ -217,13 +218,13 @@ bool Healthy(const nlohmann::json& status, bool require_containers) {
   if (services == status.end() || !services->is_array() || services->empty()) {
     return false;
   }
-  for (const auto& s : *services) {
+  return std::ranges::all_of(*services, [&](const nlohmann::json& s) {
     if (!s.is_object()) return false;
-    const auto type = s.value("type", "process");
-    if (type == "container" && !require_containers) continue;
-    if (s.value("state", "") != "running") return false;
-  }
-  return true;
+    if (s.value("type", "process") == "container" && !require_containers) {
+      return true;
+    }
+    return s.value("state", "") == "running";
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -242,11 +243,11 @@ Updater::~Updater() {
 std::expected<slots::State, std::string> Updater::LoadState() {
   auto loaded = slots::Load(options_.state);
   if (!loaded) return std::unexpected(loaded.error());
-  if (!loaded->has_value()) {
-    return std::unexpected("no A/B state (" + options_.state +
-                           "): this system didn't boot from A/B slots");
+  if (std::optional<slots::State>& state = *loaded; state) {
+    return std::move(*state);
   }
-  return std::move(**loaded);
+  return std::unexpected("no A/B state (" + options_.state +
+                         "): this system didn't boot from A/B slots");
 }
 
 nlohmann::json Updater::Status() {
@@ -401,20 +402,23 @@ void Updater::Reboot() {
 bool Updater::OnTrial() {
   std::lock_guard lock{mutex_};
   const auto state = LoadState();
-  return state && state->trial && state->trial->slot == state->booted;
+  if (!state) return false;
+  const auto& trial = state->trial;
+  return trial.has_value() && trial.value().slot == state->booted;
 }
 
 bool Updater::WatchTrial(std::chrono::steady_clock::time_point now) {
   if (!OnTrial()) return true;
-  if (!watch_start_) {
+  if (!watch_start_.has_value()) {
     watch_start_ = now;
     Log().info("this system is on trial: committing it after {} s healthy",
                config_.commit_after_s);
   }
   const auto status = ReadJson(options_.status_file);
   if (status && Healthy(*status, config_.require_containers)) {
-    if (!healthy_since_) healthy_since_ = now;
-    if (now - *healthy_since_ >= std::chrono::seconds{config_.commit_after_s}) {
+    const auto since = healthy_since_.value_or(now);
+    healthy_since_ = since;
+    if (now - since >= std::chrono::seconds{config_.commit_after_s}) {
       std::lock_guard lock{mutex_};
       auto state = LoadState();
       if (state && slots::Commit(*state)) {
@@ -429,7 +433,8 @@ bool Updater::WatchTrial(std::chrono::steady_clock::time_point now) {
   } else {
     healthy_since_.reset();
   }
-  if (now - *watch_start_ >= std::chrono::seconds{config_.health_timeout_s}) {
+  if (now - watch_start_.value_or(now) >=
+      std::chrono::seconds{config_.health_timeout_s}) {
     Log().error("the trial system isn't healthy after {} s",
                 config_.health_timeout_s);
     Reboot();

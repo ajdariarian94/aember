@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <expected>
 #include <functional>
 #include <string>
@@ -22,7 +23,7 @@
 namespace aember::utils::ipc {
 
 /// Largest request or answer.
-inline constexpr std::size_t kControlMessageMax = 64 * 1024;
+inline constexpr std::size_t kControlMessageMax = std::size_t{64} * 1024;
 
 /// Listening socket at @p path (its directory is created 0700, a stale
 /// socket replaced); -errno on failure.
