@@ -52,6 +52,17 @@ class RootManager {
   /** Complete switch: mount the real root, then PivotToNewRoot(). */
   bool PerformPivot(const RootConfig& config);
 
+  /** A/B slots (doc/system-updates.md, `aember.ab` on the command line):
+   *  mount the data partition, choose the slot (a trial boot of a new
+   *  system or the committed one), save that choice, mount the slot and the
+   *  data partition at its /var/lib, then PivotToNewRoot(). Only returns
+   *  (false) if that failed. */
+  bool PerformAbPivot(const RootConfig& config);
+
+  /** Whether this boot is a new system's trial: if it fails to start,
+   *  rebooting (which uses up a try) is better than an emergency shell. */
+  [[nodiscard]] bool TrialBoot() const { return trial_boot_; }
+
   /** Mount the real root filesystem at config.new_root_path. */
   bool MountRealRoot(const RootConfig& config);
 
@@ -82,6 +93,9 @@ class RootManager {
   static constexpr std::chrono::seconds kRootWait{30};
   void SetRootWait(std::chrono::milliseconds wait) { root_wait_ = wait; }
 
+  /// Where the initramfs mounts the data partition before the pivot.
+  static constexpr const char* kDataMount = "/mnt/data";
+
   /// Delete everything under @p dir_fd that lives on @p root_dev (the
   /// initramfs); other filesystems (mount points) and symlink targets are
   /// left alone. Used by SwitchRoot to free the initramfs RAM.
@@ -101,11 +115,16 @@ class RootManager {
   bool SwitchRoot();
 
   [[nodiscard]] std::string ResolveDevice(std::string_view device);
+  /// The device of GPT partition @p name, waiting up to root_wait_.
+  [[nodiscard]] std::string WaitForPartition(std::string_view name);
+  bool MountAt(const std::string& device, const std::string& target,
+               const RootConfig& config);
 
   std::shared_ptr<aember::mount_manager::MountManager> mount_manager_;
 
   std::string new_root_path_;
   std::chrono::milliseconds root_wait_{kRootWait};
+  bool trial_boot_{false};
 
   mutable Logger log_{"root-manager"};
 };

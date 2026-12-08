@@ -149,6 +149,65 @@ TEST_F(PackageVerifyTest, UnsignedOnlyWhenAllowed) {
   EXPECT_FALSE(v->signed_by);
 }
 
+std::vector<std::uint8_t> SystemImage(std::string_view manifest,
+                                      std::string_view rootfs,
+                                      const std::optional<pkg::KeyPair>& key) {
+  const std::array<std::pair<std::string_view, std::string_view>, 2> members{
+      {{pkg::kManifestFile, manifest}, {pkg::kRootfsFile, rootfs}}};
+  const auto payload = pkg::Compress(pkg::MakeTar(members));
+  return pkg::Seal(*payload, key, pkg::kSystemSignatureContext);
+}
+
+TEST_F(PackageVerifyTest, ASystemImageIsNoPackageAndTheOtherWayRound) {
+  // The same key signs both kinds; the signature context keeps them apart.
+  const auto image = Put("os", SystemImage(R"({"version":"1"})", "EXT4", key));
+  const auto as_system = pkg::Verify(image, options.policy, pkg::kSystem);
+  ASSERT_TRUE(as_system) << as_system.error();
+  EXPECT_EQ(as_system->signed_by, "dev");
+  EXPECT_FALSE(pkg::Verify(image, options.policy));  // not a container
+
+  const auto package = Put("app", Package(Config("app"), "IMG", key));
+  EXPECT_FALSE(pkg::Verify(package, options.policy, pkg::kSystem));
+
+  // Unsigned: both kinds only when allowed, and then the members decide.
+  options.policy.allow_unsigned = true;
+  const auto unsigned_image =
+      Put("os2", SystemImage(R"({"version":"1"})", "EXT4", std::nullopt));
+  const auto v = pkg::Verify(unsigned_image, options.policy, pkg::kSystem);
+  ASSERT_TRUE(v) << v.error();
+
+  struct Collect final : pkg::Sink {
+    std::vector<std::string> names;
+    std::string rootfs;
+    std::expected<void, std::string> Begin(std::string_view name,
+                                           std::uint64_t) override {
+      names.emplace_back(name);
+      return {};
+    }
+    std::expected<void, std::string> Write(
+        std::span<const std::uint8_t> data) override {
+      if (names.back() == pkg::kRootfsFile) {
+        rootfs.append(data.begin(), data.end());
+      }
+      return {};
+    }
+    std::expected<void, std::string> End() override { return {}; }
+  };
+  Collect sink;
+  const auto ok = pkg::Unpack(unsigned_image, v->footer, sink, pkg::kSystem);
+  ASSERT_TRUE(ok) << ok.error();
+  EXPECT_EQ(sink.names,
+            (std::vector<std::string>{"manifest.json", "rootfs.img"}));
+  EXPECT_EQ(sink.rootfs, "EXT4");
+  // A container package's tar is not a system image's.
+  Collect other;
+  const auto unsigned_package =
+      Put("app2", Package(Config("app2"), "IMG", std::nullopt));
+  const auto pv = pkg::Verify(unsigned_package, options.policy);
+  ASSERT_TRUE(pv);
+  EXPECT_FALSE(pkg::Unpack(unsigned_package, pv->footer, other, pkg::kSystem));
+}
+
 // ---------------------------------------------------------------------------
 // Install
 // ---------------------------------------------------------------------------

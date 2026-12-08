@@ -98,14 +98,15 @@ std::optional<std::string> ReadText(const std::string& path,
 // ---------------------------------------------------------------------------
 
 std::expected<void, std::string> Unpack(const std::string& path,
-                                        const Footer& footer, Sink& sink) {
+                                        const Footer& footer, Sink& sink,
+                                        const Kind& kind) {
   const Fd fd{::open(path.c_str(), O_RDONLY | O_CLOEXEC)};
   if (fd.get() < 0) return std::unexpected(Errno(path));
-  return Unpack(fd.get(), footer, sink);
+  return Unpack(fd.get(), footer, sink, kind);
 }
 
 std::expected<void, std::string> Unpack(int fd, const Footer& footer,
-                                        Sink& sink) {
+                                        Sink& sink, const Kind& kind) {
   lzma_stream strm = LZMA_STREAM_INIT;
   if (lzma_stream_decoder(&strm, kDecoderMemoryLimit, 0) != LZMA_OK) {
     return std::unexpected("cannot start the xz decoder");
@@ -115,7 +116,7 @@ std::expected<void, std::string> Unpack(int fd, const Footer& footer,
     ~End() { lzma_end(s); }
   } end{&strm};
 
-  TarReader tar{sink};
+  TarReader tar{sink, kind};
   std::vector<std::uint8_t> in(std::size_t{1} << 16);
   std::vector<std::uint8_t> out(std::size_t{1} << 16);
   std::uint64_t offset = 0;

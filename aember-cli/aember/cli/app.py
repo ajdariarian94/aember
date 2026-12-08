@@ -125,3 +125,7 @@ package_app.command("keygen")(package_commands.keygen)
 package_app.command("create")(package_commands.create)
 package_app.command("inspect")(package_commands.inspect)
 aember.add_typer(package_app, name="package")
+
+os_app = typer.Typer(help="System images for A/B updates (doc/system-updates.md)")
+os_app.command("inspect")(package_commands.inspect_os)
+aember.add_typer(os_app, name="os")

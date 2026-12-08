@@ -32,8 +32,19 @@ kernel ─► initramfs /init ─► usr/bin/aember            AemberInit::Start
              mounts, modules, reaping, signals, services, heartbeat
              └─ services.json, e.g.
                 ├─ /usr/bin/aember-netd        network (services/netd)
-                └─ /usr/bin/aember-containerd  LXC containers + bridges (services/containerd)
+                ├─ /usr/bin/aember-containerd  LXC containers + bridges (services/containerd)
+                └─ /usr/bin/aember-updated     system updates on A/B slots (services/updated)
 ```
+
+**A/B system updates** (doc/system-updates.md): a board with
+`etc/aember/update.json` (x64 has one) is packed as a GPT disk with the
+partitions `aember-a`, `aember-b` and `aember-data` (/var/lib). With
+`aember.ab` on the command line the initramfs (`RootManager::PerformAbPivot`)
+mounts `aember-data`, picks the slot from `/var/lib/aember-slots/slots.json`
+(`utils/slots`: trial boots count down, then roll back), mounts it and moves
+`aember-data` to its /var/lib. `aember-updated` writes `.aember-os` images
+(same footer as `.aember`, signature context `aember-os-v1`) to the other
+slot and commits a trial once PID 1's status file shows everything running.
 
 `executables/aember/main.cpp` is PID 1 only: a two-flag parser picks the
 mode (`--root`, `--chroot`; no CLI11: it was 280 KiB of PID 1,
@@ -248,19 +259,22 @@ under `include/aember-libs/<lib>/`, CMake target `aember-libs::<lib>`.
 | Library             | Role |
 |---------------------|------|
 | `aember-init`       | Top level: `StartInitramfs()` / `StartRoot()`, wires everything together; `pid1.h`: terminate handler, signal mask, `Finish()` (shutdown) |
-| `root-manager`      | Mounts the real root and does `pivot_root` |
+| `root-manager`      | Mounts the real root and does `pivot_root`; `PerformAbPivot` picks an A/B slot |
 | `mount-manager`     | Mounts and tracks filesystems |
 | `module-loader`     | Loads kernel modules from `modules.json` |
 | `process-manager`   | Spawns and tracks native processes (optionally with an ipc channel on fd 3) |
 | `child-supervisor`  | Tracks service pids; `ReapZombies()` is PID 1's only reaper (see below) |
 | `service-manager`   | PID 1's service supervisor: dependency order, readiness, stop order |
 | `device-health`     | Heartbeat + `StatusReporter`: PID 1's status file `/var/log/aember-status.json` (read by the aember-stats container) |
-| `utils/*`           | config, ipc (service channels), logging (spdlog), module, mount, netlink (rtnetlink), package (`.aember`: verify, unpack, install, rollback; doc/aember-format.md), process, root, shell, signal (signalfd + epoll) |
+| `utils/*`           | config, ipc (service channels), logging (spdlog), module, mount, netlink (rtnetlink), package (`.aember` and `.aember-os`: verify, unpack, install, rollback; doc/aember-format.md), process, root, shell, signal (signalfd + epoll), slots (A/B state and its transitions; doc/system-updates.md) |
 
 Services (`services/<name>/`, not libraries): `netd` (interfaces, DHCP,
 DNS, connectivity; `network.json`), `containerd` (LXC lifecycle, bridges;
 `containers.json`; liblxc via `dlopen` in `lxc-api.h`, headers from
-`VIRT_ROOT`).
+`VIRT_ROOT`), `updated` (A/B system updates; `update.json`; also its own
+client: `aember-updated status|install|reboot|rollback`). Control sockets
+(SOCK_SEQPACKET, one JSON request per connection) share
+`utils/ipc/control-socket.h`.
 
 **Logging:** one spdlog logger for the whole process
 (`utils/logging`: `global_logger()`, the spdlog default logger). A
@@ -712,6 +726,7 @@ same image, `.github/workflows/ci.yml`).
 | `aember fuzz [-k <target>] [--time S] [-j N]` | libFuzzer + ASan + UBSan over the code that reads input (`fuzz/`): each target for S seconds (60), up to 4 at once; failing inputs in `build/fuzz/crashes/<target>/`, logs in `build/fuzz/<target>.log`; `--list` names them |
 | `aember systemtest [-k <scenario>] [--timeout-scale F] [--kvm/--no-kvm]` | system tests: each scenario boots the packed image (`aember app pack`, Release by default) in its own QEMU and checks the whole system through the serial console; `--list` names them; consoles in `build/system-tests/<arch>/`; `--scenarios FILE --input k=v` runs another repository's scenarios, `--package-dir` boots another image |
 | `aember package keygen <name>` / `create --config --lxc --image [--key]` / `inspect FILE [--keys DIR] [--extract DIR]` | `.aember` packages (doc/aember-format.md): an Ed25519 key pair (.key private, .pub for `etc/aember/keys/`), a package from its three files, a package's footer, signature and contents. Python side: `aember/utils/aember_package.py` + `ed25519.py` (pure Python, RFC 8032; no crypto library in the dev image); device side: `libraries/utils/package` |
+| `aember os inspect FILE [--keys DIR] [--extract FILE]` | system images (`.aember-os`, doc/system-updates.md): footer, signature, manifest, the root file system. `aember app pack` writes one next to an A/B disk (`aember-os-<arch>-v<V>.aember-os`, signed with `$AEMBER_PACKAGE_KEY` when set); Python: `aember/utils/system_image.py`, packing: `steps/packaging/system.py` |
 | `aember godbolt [--port N] [-f FILE] [--build-type T]` / `--stop` | local Compiler Explorer: upstream's, pinned (`tools/godbolt/Dockerfile`), in Docker on 127.0.0.1; one compiler per target configured under `build/configure/<arch>/<type>/` with that build's flags (see "Compiler Explorer" below) |
 
 | `aember lint [--check]` | ruff, black, clang-format, cmake-format, cmakelint; `--check` changes nothing and fails on anything to fix (CI) |

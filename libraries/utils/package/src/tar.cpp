@@ -19,9 +19,6 @@ namespace aember::utils::package {
 
 namespace {
 
-constexpr std::array<std::string_view, 3> kMembers{
-    kConfigFile, kLxcFile, kImageFile};
-
 /// A NUL- (or space-) terminated octal field; nullopt if it isn't one.
 std::optional<std::uint64_t> Octal(std::span<const std::uint8_t> field) {
   std::uint64_t value = 0;
@@ -59,10 +56,6 @@ std::uint64_t Checksum(std::span<const std::uint8_t, kTarBlock> block) {
     sum += (i >= 148 && i < 156) ? ' ' : block[i];
   }
   return sum;
-}
-
-std::uint64_t Limit(std::string_view name) {
-  return name == kImageFile ? kMaxImageSize : kMaxTextSize;
 }
 
 }  // namespace
@@ -122,28 +115,35 @@ std::array<std::uint8_t, kTarBlock> TarHeader(std::string_view name,
   return block;
 }
 
+std::string TarReader::EndsEarly() const {
+  return "the " + std::string{kind_.what} + " ends after " +
+         std::to_string(members_) + " of " +
+         std::to_string(kind_.members.size()) + " files";
+}
+
 std::expected<void, std::string> TarReader::Header() {
   auto parsed = ParseTarHeader(block_);
   if (!parsed) return std::unexpected(parsed.error());
   const std::optional<TarMember>& next = *parsed;
   if (!next.has_value()) {
-    if (members_ != kMembers.size()) {
-      return std::unexpected("the package ends after " +
-                             std::to_string(members_) + " of 3 files");
+    if (members_ != kind_.members.size()) {
+      return std::unexpected(EndsEarly());
     }
     state_ = State::kEnd;
     return {};
   }
   const TarMember& member = *next;
-  if (members_ >= kMembers.size()) {
-    return std::unexpected("more than three files in the package ('" +
+  if (members_ >= kind_.members.size()) {
+    return std::unexpected("more than " + std::to_string(kind_.members.size()) +
+                           " files in the " + std::string{kind_.what} + " ('" +
                            member.name + "')");
   }
-  if (member.name != kMembers[members_]) {
-    return std::unexpected("expected " + std::string{kMembers[members_]} +
-                           ", found '" + member.name + "'");
+  const MemberSpec& spec = kind_.members[members_];
+  if (member.name != spec.name) {
+    return std::unexpected("expected " + std::string{spec.name} + ", found '" +
+                           member.name + "'");
   }
-  if (member.size > Limit(member.name)) {
+  if (member.size > spec.max_size) {
     return std::unexpected(member.name + " is too large (" +
                            std::to_string(member.size) + " bytes)");
   }
@@ -210,9 +210,8 @@ std::expected<void, std::string> TarReader::Feed(
 
 std::expected<void, std::string> TarReader::Finish() {
   if (state_ != State::kEnd) {
-    return std::unexpected(members_ < kMembers.size()
-                               ? "the package ends after " +
-                                     std::to_string(members_) + " of 3 files"
+    return std::unexpected(members_ < kind_.members.size()
+                               ? EndsEarly()
                                : std::string{"the tar has no end"});
   }
   return {};

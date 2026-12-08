@@ -73,8 +73,31 @@ _BINFMT = {
 }
 
 
+def gpt_partitions(image: Path) -> dict[str, int]:
+    """Name -> byte offset of each GPT partition ({} without a GPT)."""
+    with image.open("rb") as f:
+        header = f.read(1024)[512:]
+        if header[:8] != b"EFI PART":
+            return {}
+        entries_lba, count, size = struct.unpack_from("<QII", header, 72)
+        f.seek(entries_lba * 512)
+        table = f.read(count * size)
+    parts = {}
+    for i in range(count):
+        entry = table[i * size : (i + 1) * size]
+        first_lba = struct.unpack_from("<Q", entry, 32)[0]
+        if first_lba == 0:
+            continue
+        name = entry[56:128].decode("utf-16-le", errors="replace").split("\0")[0]
+        parts[name] = first_lba * 512
+    return parts
+
+
 def first_partition_offset(image: Path) -> int:
-    """Byte offset of the first MBR partition (the rootfs)."""
+    """Byte offset of the system: the first MBR partition, or an A/B disk's
+    slot a (doc/system-updates.md)."""
+    if (gpt := gpt_partitions(image)) and "aember-a" in gpt:
+        return gpt["aember-a"]
     with image.open("rb") as f:
         mbr = f.read(512)
     if mbr[510:512] != b"\x55\xaa":
@@ -104,7 +127,7 @@ fi
 """
 
 
-def squashfs_script(cache_dir: str) -> str:
+def squashfs_script(cache_dir: str, lower: str = "$L", target: str = "$R") -> str:
     """
     Make the container images mountable by the host kernel.
 
@@ -117,9 +140,9 @@ def squashfs_script(cache_dir: str) -> str:
     return f"""
 C={cache_dir}
 mkdir -p $C && chmod 777 $C
-find $L -name '*.squashfs' | while read -r src; do
+find {lower} -name '*.squashfs' | while read -r src; do
   unsquashfs -s "$src" 2>/dev/null | grep -q '^Compression zstd' || continue
-  rel=${{src#$L/}}
+  rel=${{src#{lower}/}}
   out=$C/$(echo "$rel" | tr / _)
   stamp="$(stat -c %s-%Y "$src")"
   if [ ! -f "$out" ] || [ "$(cat "$out.stamp" 2>/dev/null)" != "$stamp" ]; then
@@ -130,13 +153,39 @@ find $L -name '*.squashfs' | while read -r src; do
     mv "$out.tmp" "$out"; echo "$stamp" > "$out.stamp"
     chmod 666 "$out" "$out.stamp"; rm -rf /aember/x
   fi
-  mount --bind "$out" "$R/$rel"
+  mount --bind "$out" "{target}/$rel"
 done
 """
 
 
-def helper_script(image: str, offset: int, architecture: str, cache_dir: str) -> str:
+def data_script(image: str, data_offset: int | None) -> str:
+    """An A/B disk's data partition as /var/lib (read only below a tmpfs,
+    like the system)."""
+    if data_offset is None:
+        return ""
+    return f"""
+D=/aember/data; DU=/aember/rwdata
+mkdir -p $D $DU $R/var/lib
+mount -o ro,noload,loop,offset={data_offset} '{image}' $D
+mount -t tmpfs tmpfs $DU
+mkdir -p $DU/upper $DU/work
+mount -t overlay overlay -o lowerdir=$D,upperdir=$DU/upper,workdir=$DU/work $R/var/lib
+"""
+
+
+def helper_script(
+    image: str,
+    offset: int,
+    architecture: str,
+    cache_dir: str,
+    data_offset: int | None = None,
+) -> str:
     """Runs as root in the helper container and ends as aember (PID 1)."""
+    containers = (
+        squashfs_script(cache_dir, "$D", "$R/var/lib")
+        if data_offset is not None
+        else squashfs_script(cache_dir)
+    )
     return f"""set -eu
 {binfmt_script(architecture)}
 R=/aember/root; L=/aember/lower; U=/aember/rw
@@ -153,7 +202,8 @@ mount --rbind /dev $R/dev
 mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs $R/tmp
 mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs $R/run
 cp /etc/resolv.conf $R/etc/resolv.conf
-{squashfs_script(cache_dir)}
+{data_script(image, data_offset)}
+{containers}
 
 exec chroot $R /usr/bin/aember --root --chroot
 """
@@ -206,6 +256,7 @@ class ChrootLaunchStep(Step):
                 offset,
                 ctx.architecture,
                 f"{CONTAINER_ROOT}/build/chroot-cache/{ctx.architecture}",
+                gpt_partitions(image).get("aember-data"),
             ),
         ]
 

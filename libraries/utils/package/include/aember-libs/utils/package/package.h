@@ -59,6 +59,43 @@ inline constexpr std::uint64_t kMaxImageSize = std::uint64_t{8} << 30;
 /// an 8 MiB dictionary, about 9 MiB to decode).
 inline constexpr std::uint64_t kDecoderMemoryLimit = std::uint64_t{128} << 20;
 
+/// One file of a payload's tar, in order, and how large it may be.
+struct MemberSpec {
+  std::string_view name;
+  std::uint64_t max_size;
+};
+
+/// What a file holds: a container package or a system image
+/// (doc/system-updates.md). Both share the footer; the signature context
+/// differs, so a signed container package can never pass as a system image
+/// (or the other way round), and so do the tar's members.
+struct Kind {
+  std::string_view what;  ///< for messages: "package", "system image"
+  std::string_view signature_context;
+  std::span<const MemberSpec> members;
+};
+
+inline constexpr std::array<MemberSpec, 3> kContainerMembers{{
+    {kConfigFile, kMaxTextSize},
+    {kLxcFile, kMaxTextSize},
+    {kImageFile, kMaxImageSize},
+}};
+inline constexpr Kind kContainer{
+    "package", kSignatureContext, kContainerMembers};
+
+/// A system image (`.aember-os`): the root file system of one A/B slot.
+inline constexpr std::string_view kSystemSignatureContext = "aember-os-v1";
+inline constexpr std::string_view kManifestFile = "manifest.json";
+inline constexpr std::string_view kRootfsFile = "rootfs.img";
+inline constexpr std::string_view kSystemExtension = ".aember-os";
+inline constexpr std::uint64_t kMaxRootfsSize = std::uint64_t{64} << 30;
+inline constexpr std::array<MemberSpec, 2> kSystemMembers{{
+    {kManifestFile, kMaxTextSize},
+    {kRootfsFile, kMaxRootfsSize},
+}};
+inline constexpr Kind kSystem{
+    "system image", kSystemSignatureContext, kSystemMembers};
+
 using Digest = std::array<std::uint8_t, 64>;
 using KeyId = std::array<std::uint8_t, 8>;
 using Signature = std::array<std::uint8_t, 64>;
@@ -79,7 +116,8 @@ std::expected<Footer, std::string> ParseFooter(
     std::span<const std::uint8_t> bytes);
 std::array<std::uint8_t, kFooterSize> SerializeFooter(const Footer& footer);
 /// What the signature covers: kSignatureContext, '\0', footer[0:88].
-std::vector<std::uint8_t> SignedMessage(const Footer& footer);
+std::vector<std::uint8_t> SignedMessage(
+    const Footer& footer, std::string_view context = kSignatureContext);
 
 /// A name a package (and its directory on the device) may have:
 /// [a-z0-9][a-z0-9._-]*, at most 64 characters, not ending in ".prev" or
@@ -113,7 +151,8 @@ struct Policy {
 };
 
 /// Ed25519 verification of a footer's signature with @p key.
-bool CheckSignature(const Footer& footer, const PublicKeyBytes& key);
+bool CheckSignature(const Footer& footer, const PublicKeyBytes& key,
+                    std::string_view context = kSignatureContext);
 
 struct Verified {
   Footer footer;
@@ -124,10 +163,12 @@ struct Verified {
 /// Reads @p path once: its footer, the SHA-512 of its payload, the
 /// signature against @p policy. Never throws.
 std::expected<Verified, std::string> Verify(const std::string& path,
-                                            const Policy& policy);
+                                            const Policy& policy,
+                                            const Kind& kind = kContainer);
 /// The same for an open file (@p what names it in errors): Install verifies
 /// and unpacks the same open file, so it can't change in between.
 std::expected<Verified, std::string> Verify(int fd, const std::string& what,
-                                            const Policy& policy);
+                                            const Policy& policy,
+                                            const Kind& kind = kContainer);
 
 }  // namespace aember::utils::package

@@ -41,10 +41,12 @@ namespace aember::utils::package {
 /// bytes) into @p sink through the tar reader. Run Verify() first: this
 /// trusts the footer.
 std::expected<void, std::string> Unpack(const std::string& path,
-                                        const Footer& footer, Sink& sink);
+                                        const Footer& footer, Sink& sink,
+                                        const Kind& kind = kContainer);
 /// The same from an open file (read with pread; the offset isn't used).
 std::expected<void, std::string> Unpack(int fd, const Footer& footer,
-                                        Sink& sink);
+                                        Sink& sink,
+                                        const Kind& kind = kContainer);
 
 /// Writes the members into a directory (files created new, synced when
 /// complete). Refuses an image larger than the file system's free space.

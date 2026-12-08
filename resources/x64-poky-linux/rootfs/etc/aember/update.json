@@ -1,0 +1,8 @@
+{
+  "slot_size_mb": 256,
+  "data_size_mb": 512,
+  "max_tries": 3,
+  "commit_after_s": 20,
+  "health_timeout_s": 180,
+  "allow_unsigned": true
+}

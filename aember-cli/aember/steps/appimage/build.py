@@ -24,6 +24,7 @@ from pathlib import Path
 from aember.config import appimage as cfg
 from aember.core.context import Context
 from aember.core.step import Step
+from aember.steps.packaging.system import var_lib_tree
 from aember.steps.releasing.get_version_from_cmake import get_version_from_cmake
 from aember.utils.download import fetch_pinned
 
@@ -102,8 +103,10 @@ class AppImageStep(Step):
             package / "packages_root",
             package / "notices_root",  # third-party notices
             package / "overlay_root",  # only the containers containers.json lists
+            var_lib_tree(package),  # A/B packs: var/lib (else missing)
         ]
-        if not (trees[0] / "usr" / "bin" / "aember").exists() or not trees[-1].exists():
+        packed = (package / "overlay_root").exists()
+        if not (trees[0] / "usr" / "bin" / "aember").exists() or not packed:
             raise FileNotFoundError(
                 f"{trees[0]} has no aember: run `aember app build` and "
                 "`aember app pack` (x64) first."

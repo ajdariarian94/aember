@@ -124,8 +124,8 @@ class Footer:
     def _signed_part(self) -> bytes:
         return MAGIC + struct.pack("<Q", self.payload_size) + self.digest + self.key_id
 
-    def signed_message(self) -> bytes:
-        return SIGNATURE_CONTEXT + self._signed_part()
+    def signed_message(self, context: bytes = SIGNATURE_CONTEXT) -> bytes:
+        return context + self._signed_part()
 
     @staticmethod
     def parse(raw: bytes) -> Footer:
@@ -238,10 +238,15 @@ def read_footer(path: Path) -> Footer:
 
 
 def verify(
-    path: Path, keys: dict[str, bytes], allow_unsigned: bool = False
+    path: Path,
+    keys: dict[str, bytes],
+    allow_unsigned: bool = False,
+    context: bytes = SIGNATURE_CONTEXT,
 ) -> str | None:
     """The name of the key that signed @p path, or None (unsigned and
-    allowed). Raises PackageError like the device would refuse it."""
+    allowed). Raises PackageError like the device would refuse it.
+    @p context: the kind's signature context (system_image.SIGNATURE_CONTEXT
+    for a system image)."""
     footer = read_footer(path)
     signed_by = None
     if footer.signed:
@@ -251,7 +256,7 @@ def verify(
                 f"{path}: signed by an unknown key ({footer.key_id.hex()})"
             )
         if not ed25519.verify(
-            keys[matches[0]], footer.signed_message(), footer.signature
+            keys[matches[0]], footer.signed_message(context), footer.signature
         ):
             raise PackageError(f"{path}: bad signature")
         signed_by = matches[0]

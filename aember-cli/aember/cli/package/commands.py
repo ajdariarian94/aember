@@ -85,3 +85,41 @@ def inspect(
             log.info("  unpacked into %s: %s", extract_to, json.dumps(config))
     except (pkg.PackageError, OSError) as e:
         _fail(e)
+
+
+def inspect_os(
+    image: Path = typer.Argument(..., help="The .aember-os file"),
+    keys: Path = typer.Option(
+        None, "--keys", help="Check the signature against these .pub files"
+    ),
+    extract_to: Path = typer.Option(
+        None, "--extract", help="Write the root file system (ext4) here"
+    ),
+):
+    """What a system image holds (doc/system-updates.md); with --keys,
+    whether a device would take it."""
+    from aember.utils import system_image
+
+    try:
+        footer = pkg.read_footer(image)
+        log.info("%s", image)
+        log.info(
+            "  payload  %d bytes, SHA-512 %s…",
+            footer.payload_size,
+            footer.digest.hex()[:32],
+        )
+        log.info("  key id   %s", footer.key_id.hex() if footer.signed else "unsigned")
+        if keys is not None:
+            signed_by = system_image.verify(
+                image, pkg.load_keys(keys), allow_unsigned=True
+            )
+            log.info(
+                "  valid    %s", f"signed by {signed_by}" if signed_by else "unsigned"
+            )
+        if extract_to is not None:
+            manifest = system_image.extract_rootfs(image, extract_to)
+        else:
+            manifest = system_image.read_manifest(image)
+        log.info("  manifest %s", json.dumps(manifest))
+    except (pkg.PackageError, OSError, ValueError) as e:
+        _fail(e)

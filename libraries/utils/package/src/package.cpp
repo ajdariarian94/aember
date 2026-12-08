@@ -160,10 +160,10 @@ std::array<std::uint8_t, kFooterSize> SerializeFooter(const Footer& footer) {
   return out;
 }
 
-std::vector<std::uint8_t> SignedMessage(const Footer& footer) {
+std::vector<std::uint8_t> SignedMessage(const Footer& footer,
+                                        std::string_view context) {
   const auto bytes = SerializeFooter(footer);
-  std::vector<std::uint8_t> message(kSignatureContext.begin(),
-                                    kSignatureContext.end());
+  std::vector<std::uint8_t> message(context.begin(), context.end());
   message.push_back(0);
   message.insert(message.end(), bytes.begin(), bytes.begin() + kSignedPart);
   return message;
@@ -181,7 +181,9 @@ bool ValidName(std::string_view name) {
     return false;
   }
   if (name.ends_with(".prev") || name.ends_with(".new")) return false;
-  return name != "containers" && name != "packages";
+  // Directories of /var/lib/aember that hold no container (system: system
+  // images waiting for aember-updated, doc/system-updates.md).
+  return name != "containers" && name != "packages" && name != "system";
 }
 
 std::string Hex(std::span<const std::uint8_t> bytes) {
@@ -248,8 +250,9 @@ std::vector<PublicKey> LoadKeys(const std::string& dir,
   return keys;
 }
 
-bool CheckSignature(const Footer& footer, const PublicKeyBytes& key) {
-  const auto message = SignedMessage(footer);
+bool CheckSignature(const Footer& footer, const PublicKeyBytes& key,
+                    std::string_view context) {
+  const auto message = SignedMessage(footer, context);
   return crypto_ed25519_check(footer.signature.data(),
                               key.data(),
                               message.data(),
@@ -257,19 +260,22 @@ bool CheckSignature(const Footer& footer, const PublicKeyBytes& key) {
 }
 
 std::expected<Verified, std::string> Verify(const std::string& path,
-                                            const Policy& policy) {
+                                            const Policy& policy,
+                                            const Kind& kind) {
   const Fd fd{::open(path.c_str(), O_RDONLY | O_CLOEXEC)};
   if (fd.get() < 0) return std::unexpected(Errno(path));
-  return Verify(fd.get(), path, policy);
+  return Verify(fd.get(), path, policy, kind);
 }
 
 std::expected<Verified, std::string> Verify(int fd, const std::string& path,
-                                            const Policy& policy) {
+                                            const Policy& policy,
+                                            const Kind& kind) {
   struct stat st {};
   if (::fstat(fd, &st) != 0) return std::unexpected(Errno(path));
   const auto size = static_cast<std::uint64_t>(st.st_size);
   if (!S_ISREG(st.st_mode) || size < kFooterSize) {
-    return std::unexpected(path + ": too small for an .aember package");
+    return std::unexpected(path + ": too small for a " +
+                           std::string{kind.what});
   }
   std::array<std::uint8_t, kFooterSize> raw{};
   if (!ReadAt(fd, raw, size - kFooterSize)) {
@@ -292,12 +298,13 @@ std::expected<Verified, std::string> Verify(int fd, const std::string& path,
       return std::unexpected(path + ": signed by an unknown key (" +
                              Hex(footer->key_id) + ")");
     }
-    if (!CheckSignature(*footer, key->key)) {
+    if (!CheckSignature(*footer, key->key, kind.signature_context)) {
       return std::unexpected(path + ": bad signature");
     }
     result.signed_by = key->name;
   } else if (!policy.allow_unsigned) {
-    return std::unexpected(path + ": not signed (only signed packages)");
+    return std::unexpected(path + ": not signed (only signed " +
+                           std::string{kind.what} + "s)");
   }
 
   crypto_sha512_ctx ctx;

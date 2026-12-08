@@ -22,6 +22,7 @@ set(SUBCOMPONENTS
     root
     shell
     signal
+    slots
     watchdog
 )
 

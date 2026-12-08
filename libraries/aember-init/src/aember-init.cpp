@@ -8,6 +8,7 @@
 #include <aember-libs/aember-init/aember-init.h>
 #include <aember-libs/device-health/status.h>
 #include <aember-libs/utils/netlink/netlink.h>
+#include <aember-libs/utils/slots/slots.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -19,7 +20,9 @@
 #include <utility>
 
 #include <sys/mount.h>
+#include <sys/reboot.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 namespace aember::aember_init {
 
@@ -90,10 +93,21 @@ void AemberInit::StartInitramfs() {
                  root_config.new_root_path);
     }
 
-    if (!root_manager_->PerformPivot(root_config)) {
+    const bool ab = aember::utils::slots::AbEnabled();
+    if (!(ab ? root_manager_->PerformAbPivot(root_config)
+             : root_manager_->PerformPivot(root_config))) {
       log_.warn("Pivot to real root failed");
     }
   });
+
+  // A new system on trial that doesn't start: reboot, which uses up one of
+  // its tries (and then rolls back), instead of waiting in a shell.
+  if (root_manager_ && root_manager_->TrialBoot()) {
+    log_.error("The trial system failed to start; rebooting");
+    aember::utils::logging::flush();
+    ::sync();
+    ::reboot(RB_AUTOBOOT);
+  }
 
   log_.warn("Continuing in initramfs");
 

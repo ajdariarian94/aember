@@ -8,6 +8,7 @@ from aember.config.resources import kernel_dir, package_dir as resources_package
 from aember.core.context import Context
 from aember.core.step import Step
 from aember.steps.cmake.sdk_build import build_dir, install_dir
+from aember.utils.fetch_artifact import get_version
 from aember.utils.packages import listed_packages
 from aember.utils.services import SERVICES_DIR, service_config, service_names
 
@@ -19,6 +20,12 @@ from .notices import write_notices
 from .overlay import stage_overlay
 from .packages import package_executables, stage_packages
 from .rootfs import create_rootfs_image
+from .system import (
+    check_updated_listed,
+    create_ab_images,
+    update_config,
+    write_release,
+)
 
 log = logging.getLogger("aember.pack")
 
@@ -329,14 +336,37 @@ class PackStep(Step):
 
         kernel = self.copy_kernel(ctx, package_dir)
 
-        log.info("Creating root filesystem image")
-        rootfs = create_rootfs_image(
-            ctx=ctx,
-            initramfs_root=initramfs_root,
-            overlay_dir=overlay_root,
-            package_dir=package_dir,
-            extra_trees=[services_root, packages_root, tests_root, notices_root],
-        )
+        version = get_version(ctx.root)
+        write_release(overlay_root, version, ctx.architecture)
+        system_image = None
+        ab = update_config(overlay_root)
+        if ab is not None:
+            # A/B slots (doc/system-updates.md): a GPT disk and a system
+            # image for updates instead of the one-partition image.
+            check_updated_listed(overlay_root)
+            rootfs, system_image = create_ab_images(
+                ctx,
+                [
+                    initramfs_root,
+                    services_root,
+                    packages_root,
+                    tests_root,
+                    notices_root,
+                    overlay_root,
+                ],
+                package_dir,
+                ab,
+                version,
+            )
+        else:
+            log.info("Creating root filesystem image")
+            rootfs = create_rootfs_image(
+                ctx=ctx,
+                initramfs_root=initramfs_root,
+                overlay_dir=overlay_root,
+                package_dir=package_dir,
+                extra_trees=[services_root, packages_root, tests_root, notices_root],
+            )
 
         ctx.data.update(
             {
@@ -344,6 +374,7 @@ class PackStep(Step):
                 "kernel": kernel,
                 "initramfs": initramfs,
                 "rootfs": rootfs,
+                "system_image": system_image,
                 "services_root": services_root,
                 "overlay_root": overlay_root,
                 "packages_root": packages_root,

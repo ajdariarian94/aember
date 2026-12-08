@@ -7,6 +7,7 @@ add_library(
   STATIC
   src/channel.cpp
   src/hub.cpp
+  src/control-socket.cpp
 )
 
 add_library(
