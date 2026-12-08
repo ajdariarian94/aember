@@ -22,9 +22,11 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <tuple>
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace aember::device_health {
@@ -177,29 +179,46 @@ nlohmann::json StatusReporter::Snapshot() const {
 
 void StatusReporter::WriteFile(const nlohmann::json& payload,
                                std::string_view path) const {
-  try {
-    const std::string path_str{path};
-    // Bytes that aren't UTF-8 become U+FFFD: a throwing dump() would leave
-    // the file stale for good.
-    const std::string data =
-        payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-
-    // std::ios::in | std::ios::out updates the EXISTING file in-place
-    // without deleting/recreating the inode that LXC bound to the container!
-    std::fstream f{path_str, std::ios::in | std::ios::out};
-    if (!f.is_open()) { f.open(path_str, std::ios::out); }
-
-    if (f.is_open()) {
-      f.seekp(0);
-      f << data;
-      f.flush();
-      f.close();
-
-      std::error_code ec;
-      std::filesystem::resize_file(path_str, data.size(), ec);
-    }
-  } catch (const std::exception& e) {
-    log_.error("Writing {} failed: {}", path, e.what());
+  // Bytes that aren't UTF-8 become U+FFFD: a throwing dump() would leave
+  // the file stale for good.
+  const std::string data =
+      payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+  const std::string path_str{path};
+  // In place, never renamed: the file is bind-mounted (over
+  // /var/log/aember-status.json, and into every container through
+  // /var/log), and a rename would leave the mounts on the old inode.
+  const int fd = ::open(path_str.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+  if (fd < 0) {
+    log_.error(
+        "Writing {} failed: {}", path, std::system_category().message(errno));
+    return;
   }
+  struct stat st {};
+  const auto old_size =
+      ::fstat(fd, &st) == 0 ? static_cast<std::size_t>(st.st_size) : 0;
+  const auto text = PaddedRewrite(data, old_size);
+  std::size_t done = 0;
+  while (done < text.size()) {
+    const auto n = ::pwrite(
+        fd, text.data() + done, text.size() - done, static_cast<off_t>(done));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
+      log_.error(
+          "Writing {} failed: {}", path, std::system_category().message(errno));
+      break;
+    }
+    done += static_cast<std::size_t>(n);
+  }
+  if (done == text.size() && text.size() != data.size()) {
+    std::ignore = ::ftruncate(fd, static_cast<off_t>(data.size()));
+  }
+  ::close(fd);
 }
+
+std::string PaddedRewrite(std::string_view data, std::size_t old_size) {
+  std::string text{data};
+  if (old_size > text.size()) text.append(old_size - text.size(), ' ');
+  return text;
+}
+
 }  // namespace aember::device_health

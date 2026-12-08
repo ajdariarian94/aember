@@ -192,6 +192,16 @@ void AemberInit::StartRoot() {
   // wait for it. aember.shell=1 on the kernel command line opens one now.
   StartDebugShell(DebugShell::RequestedOnCmdline());
 
+  // Before the services: their state changes wake it (WakeStatus).
+  Guarded(log_, "Status and heartbeat", [this] {
+    // StatusReporter reads PID1 stats from /proc.
+    status_ = std::make_unique<aember::device_health::StatusReporter>();
+    std::lock_guard lock{status_mutex_};
+    heartbeat_.emplace([this](const nlohmann::json& p) { OnHeartbeat(p); },
+                       kStatusInterval);
+    heartbeat_->Start();
+  });
+
   if (service_manager_) {
     Guarded(log_, "Loading services", [this] {
       std::ignore =
@@ -207,13 +217,6 @@ void AemberInit::StartRoot() {
   } else {
     log_.error("No service manager: no services");
   }
-
-  Guarded(log_, "Status and heartbeat", [this] {
-    // StatusReporter reads PID1 stats from /proc.
-    status_ = std::make_unique<aember::device_health::StatusReporter>();
-    heartbeat_.emplace([this](const nlohmann::json& p) { OnHeartbeat(p); });
-    heartbeat_->Start();
-  });
 
   log_.info("Aember Init System started successfully");
 
@@ -251,7 +254,8 @@ void AemberInit::Stop() {
   cv_.notify_all();
 
   if (heartbeat_) {
-    heartbeat_->Stop();
+    heartbeat_->Stop();  // joins: OnHeartbeat takes status_mutex_
+    std::lock_guard lock{status_mutex_};
     heartbeat_.reset();
   }
   status_.reset();
@@ -379,6 +383,10 @@ void AemberInit::OnDaemonMessage(const std::string& name,
   {
     std::lock_guard lock{status_mutex_};
     update = ApplyDaemonMessage(message, daemon_status_);
+  }
+  if (update.kind == DaemonUpdate::Kind::kNetwork ||
+      update.kind == DaemonUpdate::Kind::kContainer) {
+    WakeStatus();
   }
   switch (update.kind) {
     case DaemonUpdate::Kind::kReady:
@@ -631,6 +639,11 @@ void AemberInit::OnHeartbeat(const nlohmann::json& base) {
   status_->WriteFile(payload, options_.log_dir + "/aember-status.json");
 }
 
+void AemberInit::WakeStatus() {
+  std::lock_guard lock{status_mutex_};
+  if (heartbeat_) heartbeat_->Wake();
+}
+
 void AemberInit::OnServiceStateChange(const std::string& name,
                                       ProcessState old_state,
                                       ProcessState new_state) {
@@ -642,6 +655,7 @@ void AemberInit::OnServiceStateChange(const std::string& name,
         std::string{aember::utils::process::ToString(new_state)};
     states = service_states_;
   }
+  WakeStatus();
   // containerd starts containers that need a service once it runs; the
   // hub keeps the latest for a daemon that starts (or restarts) later.
   hub_.Publish("services", aember::utils::ipc::Services(states));
