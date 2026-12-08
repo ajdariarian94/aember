@@ -849,7 +849,9 @@ same image, `.github/workflows/ci.yml`).
   `ApplyDaemonMessage` and `ApplyControl`; `Send` of any string),
   `fuzz_control` (`AnswerControlRequest`), `fuzz_dhcp` (`ParseUdpFrame`,
   `Parse`, `LeaseTimer`), `fuzz_status` (`StatusReporter::WriteFile` always
-  leaves one JSON document; `ParseUptimeSeconds`). Targets also check
+  leaves one JSON document; `ParseUptimeSeconds`), `fuzz_slots` (the A/B
+  state file, `update.json`, the health check, aember-updated's control
+  requests; transitions keep the trial off the primary). Targets also check
   properties (`fuzz::Fail`): start order respects dependencies, answers are
   JSON, lease times are ordered. Not part of the main build: clang 18 from
   the dev image builds `fuzz/CMakeLists.txt` against the x64 SDK sysroot

@@ -1,0 +1,1 @@
+{"primary": "a", "trial": {"slot": "b", "tries_left": 2}, "booted": "b", "slots": {"a": {"state": "good", "version": "1"}, "b": {"state": "ready", "version": "2"}}, "last_event": "installed 2"}
