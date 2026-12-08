@@ -701,7 +701,12 @@ Rules:
    their `.sha256` and that HEAD is pushed, creates the GitHub release `v<V>`
    at HEAD (notes: that version's `doc/changelog/` file) and uploads the
    overlay tarball **once** plus every app and binary tarball, and the
-   images, their `.sha256` and the Imager list of that version. Existing
+   images, their `.sha256` and the Imager list of that version, and the
+   Release builds' system images (`aember-os-<arch>-v<V>.aember-os`), which
+   must be signed by a key their board trusts: run `aember release` with
+   `AEMBER_PACKAGE_KEY` pointing at the release key (doc/aember-format.md,
+   "The release key"). CI signs x64's on every push to `main` with the
+   `AEMBER_SIGNING_KEY` secret and keeps it as an artifact. Existing
    assets are refused unless `--clobber`. A fresh clone needs
    `aember-resources-v<project VERSION>.tar.gz` in release `v<VERSION>`, so
    a version bump must always be followed by its release.

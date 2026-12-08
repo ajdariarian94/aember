@@ -77,6 +77,13 @@ Ed25519. A private key is a `.key` file (the 32-byte seed in base64, kept
 off the device and out of git); its public key is a `.pub` file (32 bytes in
 base64). `aember package keygen <name>` makes a pair.
 
+**The release key** `aember-release` signs the official packages: the
+container repositories' release workflows (aember-build-helper's
+`release-container.yml`) and aember's system images (CI on `main`,
+`aember publish`). Its private key is the `AEMBER_SIGNING_KEY` secret of
+those repositories (and the maintainer's offline backup); its public key is
+in every board's `etc/aember/keys/aember-release.pub`.
+
 A board trusts the `.pub` files in `/etc/aember/keys/`. A device accepts
 an unsigned package only when its `containers.json` says
 `"allow_unsigned": true`: development boards, never a product.

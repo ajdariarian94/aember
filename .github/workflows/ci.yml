@@ -184,11 +184,37 @@ jobs:
       - name: KVM for QEMU (when the runner has it; else TCG)
         run: |
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; echo "KVM: yes"; else echo "KVM: no"; fi
+      - name: Release key (pushes to main)
+        # The pack signs the system image (doc/system-updates.md) with it;
+        # pull requests pack unsigned. Gone again right after the pack.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          AEMBER_SIGNING_KEY: ${{ secrets.AEMBER_SIGNING_KEY }}
+        run: |
+          mkdir -p build/ci-signing
+          ( umask 077; printf '%s\n' "$AEMBER_SIGNING_KEY" > build/ci-signing/release.key )
+          sudo chown -R 1000:1000 build/ci-signing
+          echo "AEMBER_PACKAGE_KEY=/aember_ws/aember/build/ci-signing/release.key" >> "$GITHUB_ENV"
       - name: Build and pack x64 Release
         env:
           AEMBER_CI_CACHE: ${{ runner.temp }}/cache
           AEMBER_CI_DOCKER: "1"
         run: tools/ci/run.sh bash -c "aember app build && aember app pack"
+      - name: Remove the release key
+        if: always()
+        run: sudo rm -rf build/ci-signing
+      - name: The system image is signed by the release key
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          tools/ci/run.sh bash -c "aember os inspect build/package/x64-poky-linux/Release/*.aember-os \
+            --keys resources/x64-poky-linux/rootfs/etc/aember/keys" 2>&1 | tee build/os-inspect.log
+          grep -q "signed by aember-release" build/os-inspect.log
+      - name: System image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: system-image-x64
+          path: build/package/x64-poky-linux/Release/*.aember-os
       - name: System tests
         env:
           # Scenarios that change the image (package-install) use guestfish
