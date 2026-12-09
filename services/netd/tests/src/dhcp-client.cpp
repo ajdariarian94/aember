@@ -156,7 +156,29 @@ TEST(DhcpPacketTest, DiscoverLayout) {
   EXPECT_EQ(p[239], 99);
   EXPECT_EQ(Option(p, 53), std::vector<std::uint8_t>{1});  // DISCOVER
   EXPECT_FALSE(Option(p, 55).empty());                     // param list
-  EXPECT_EQ(p.back(), 255);
+}
+
+/// The end option, after it only pad options.
+void ExpectEndThenPad(const std::vector<std::uint8_t>& p) {
+  std::size_t i = 240;
+  while (i < p.size() && p[i] != 255) i += p[i] == 0 ? 1 : 2 + p[i + 1];
+  ASSERT_LT(i, p.size()) << "no end option";
+  for (++i; i < p.size(); ++i) EXPECT_EQ(p[i], 0) << "byte " << i;
+}
+
+// Regression: requests were ~260 bytes, below the 300-byte BOOTP minimum
+// (RFC 1542 2.1); some relays and routers drop them.
+TEST(DhcpPacketTest, EveryRequestHasTheBootpMinimumSize) {
+  const std::vector<std::vector<std::uint8_t>> all = {
+      dhcp::BuildDiscover(1, kMac),
+      dhcp::BuildRequest(2, kMac, Ip("10.0.2.15"), Ip("10.0.2.2")),
+      dhcp::BuildRenew(3, kMac, Ip("10.0.2.15")),
+      dhcp::BuildInitReboot(4, kMac, Ip("10.0.2.15")),
+  };
+  for (const auto& p : all) {
+    EXPECT_EQ(p.size(), 300u);
+    ExpectEndThenPad(p);
+  }
 }
 
 TEST(DhcpPacketTest, RequestCarriesAddressAndServer) {

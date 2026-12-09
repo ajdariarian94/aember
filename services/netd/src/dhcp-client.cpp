@@ -18,6 +18,7 @@
 #include <cstring>
 #include <random>
 #include <system_error>
+#include <utility>
 
 #include <arpa/inet.h>
 #include <linux/if_ether.h>
@@ -38,6 +39,9 @@ namespace {
 constexpr std::uint16_t kServerPort = 67;
 constexpr std::uint16_t kClientPort = 68;
 constexpr std::size_t kHeaderSize = 236;  // up to and including `file`
+// RFC 1542 2.1: a BOOTP message is at least 300 bytes; some relays and
+// routers drop shorter DHCP requests.
+constexpr std::size_t kMinMessageSize = 300;
 constexpr std::uint8_t kCookie[] = {99, 130, 83, 99};
 constexpr std::uint16_t kBroadcastFlag = 0x8000;
 constexpr auto kResend = std::chrono::seconds{2};
@@ -86,6 +90,13 @@ void AddCommonOptions(std::vector<std::uint8_t>& p, MessageType type) {
   AddOption(p, kOptParamList, kParams, sizeof(kParams));
 }
 
+// The end option, then pad options up to the BOOTP minimum.
+std::vector<std::uint8_t> Finish(std::vector<std::uint8_t> p) {
+  p.push_back(kOptEnd);
+  if (p.size() < kMinMessageSize) p.resize(kMinMessageSize, kOptPad);
+  return p;
+}
+
 std::optional<Mac> InterfaceMac(int fd, const std::string& iface) {
   ifreq ifr{};
   std::strncpy(ifr.ifr_name, iface.c_str(), IFNAMSIZ - 1);
@@ -106,8 +117,7 @@ int Lease::PrefixLength() const {
 std::vector<std::uint8_t> BuildDiscover(std::uint32_t xid, const Mac& mac) {
   auto p = Header(xid, mac);
   AddCommonOptions(p, MessageType::kDiscover);
-  p.push_back(kOptEnd);
-  return p;
+  return Finish(std::move(p));
 }
 
 std::vector<std::uint8_t> BuildRenew(std::uint32_t xid, const Mac& mac,
@@ -116,8 +126,7 @@ std::vector<std::uint8_t> BuildRenew(std::uint32_t xid, const Mac& mac,
   std::memset(&p[10], 0, 2);        // no broadcast flag: unicast reply
   std::memcpy(&p[12], &ciaddr, 4);  // ciaddr
   AddCommonOptions(p, MessageType::kRequest);
-  p.push_back(kOptEnd);
-  return p;
+  return Finish(std::move(p));
 }
 
 std::vector<std::uint8_t> BuildInitReboot(std::uint32_t xid, const Mac& mac,
@@ -125,8 +134,7 @@ std::vector<std::uint8_t> BuildInitReboot(std::uint32_t xid, const Mac& mac,
   auto p = Header(xid, mac);
   AddCommonOptions(p, MessageType::kRequest);
   AddOption(p, kOptRequestedIp, &requested, 4);
-  p.push_back(kOptEnd);
-  return p;
+  return Finish(std::move(p));
 }
 
 LeaseTimer::LeaseTimer(const Lease& lease, Clock::time_point acquired) {
@@ -161,8 +169,7 @@ std::vector<std::uint8_t> BuildRequest(std::uint32_t xid, const Mac& mac,
   AddCommonOptions(p, MessageType::kRequest);
   AddOption(p, kOptRequestedIp, &requested, 4);
   AddOption(p, kOptServerId, &server, 4);
-  p.push_back(kOptEnd);
-  return p;
+  return Finish(std::move(p));
 }
 
 std::optional<Message> Parse(std::span<const std::uint8_t> p) {

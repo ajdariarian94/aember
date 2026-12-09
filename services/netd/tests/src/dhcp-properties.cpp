@@ -217,9 +217,10 @@ TEST(DhcpProperty, UdpFramesRoundTripAndChangesAreCaught) {
   });
 }
 
-/// The options of one of our requests (cookie checked), by code.
+/// The options of one of our requests (cookie checked, at least the 300-byte
+/// BOOTP minimum, only pad after the end option), by code.
 std::optional<std::map<int, Bytes>> Options(const Bytes& p) {
-  if (p.size() < 241 || p[0] != 1 || p[236] != 99 || p[237] != 130 ||
+  if (p.size() < 300 || p[0] != 1 || p[236] != 99 || p[237] != 130 ||
       p[238] != 83 || p[239] != 99) {
     return std::nullopt;
   }
@@ -227,7 +228,13 @@ std::optional<std::map<int, Bytes>> Options(const Bytes& p) {
   for (std::size_t i = 240; i < p.size();) {
     const int code = p[i++];
     if (code == 0) continue;
-    if (code == 255) return i == p.size() ? std::optional{out} : std::nullopt;
+    if (code == 255) {
+      const bool only_pad =
+          std::all_of(p.begin() + static_cast<std::ptrdiff_t>(i),
+                      p.end(),
+                      [](std::uint8_t b) { return b == 0; });
+      return only_pad ? std::optional{out} : std::nullopt;
+    }
     if (i >= p.size() || i + 1 + p[i] > p.size()) return std::nullopt;
     const std::size_t len = p[i++];
     if (out.contains(code)) return std::nullopt;  // each option once
