@@ -299,6 +299,25 @@ TEST(UpdatedHealthTest, Rules) {
   EXPECT_FALSE(up::Healthy(
       j(R"({"services":[{"name":"n","state":"restarting","type":"process"}]})"),
       false));
+  // Regression: value() threw on a non-string "type"/"state" (found by
+  // fuzz_slots), which would have ended aember-updated's trial watch.
+  EXPECT_FALSE(
+      up::Healthy(j(R"({"services":[{"name":"n","state":1}]})"), true));
+  // A type that isn't a string counts as a process.
+  EXPECT_TRUE(
+      up::Healthy(j(R"({"services":[{"state":"running","type":[]}]})"), true));
+}
+
+// Regression: ReadRelease threw on a release.json with non-string fields.
+TEST(UpdatedReleaseTest, OddFieldsAreEmpty) {
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("release-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir);
+  std::ofstream{dir / "release.json"} << R"({"version":1,"arch":null})";
+  const auto r = up::ReadRelease((dir / "release.json").string());
+  EXPECT_EQ(r.version, "");
+  EXPECT_EQ(r.arch, "");
+  std::filesystem::remove_all(dir);
 }
 
 TEST(UpdatedConfigTest, Parse) {
