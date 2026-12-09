@@ -209,8 +209,8 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           tools/ci/run.sh bash -c "aember os inspect build/package/x64-poky-linux/Release/*.aember-os \
-            --keys resources/x64-poky-linux/rootfs/etc/aember/keys" 2>&1 | tee build/os-inspect.log
-          grep -q "signed by aember-release" build/os-inspect.log
+            --keys resources/x64-poky-linux/rootfs/etc/aember/keys" 2>&1 | tee "$RUNNER_TEMP/os-inspect.log"
+          grep -q "signed by aember-release" "$RUNNER_TEMP/os-inspect.log"
       - name: System image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7.0.2
