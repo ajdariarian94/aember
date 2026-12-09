@@ -890,7 +890,7 @@ same image, `.github/workflows/ci.yml`).
   container it would have reached the host's workspace. If the sandbox
   isn't read-only (a probe write to the repo succeeds) the run stops. The weekly `Mutation`
   workflow runs one job per unit (every mutant, as root) and puts a score
-  table and the survivors in its summary; scores are in TODO.md.
+  table and the survivors in its summary (the scores live there).
 - **valgrind**: forked children that `_exit` leave their heap behind, so
   only the test process's own leaks count; a signal sent between fork and
   exec can get lost under valgrind (tests wait for the exec first,
@@ -1070,9 +1070,8 @@ CLI's history up to `af5bc15`). It's regular files here: edit it directly.
 
 ## Working agreements for agents
 
-- `TODO.md` (repo root) lists collected ideas and known gaps. Read it for
-  context, but implement an item only when the user asks for it; update it
-  when an item is done or a new one comes up.
+- Implement new ideas only when the user asks for them (there is no TODO
+  file: the user keeps the list).
 - Branch off `main` (`fix/<x>`, `enhancement/<x>`, `docs/<x>`, …) and merge
   through a PR. Commit only when asked.
 - Don't commit unrelated working-tree changes the user has in progress.

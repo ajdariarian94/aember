@@ -8,7 +8,7 @@
 #   summary  one table of the scores, the survivors per unit below it
 #
 # Survivors are lines no test checks: write a test, or judge them equivalent
-# (same behaviour another way). Scores are tracked in TODO.md.
+# (same behaviour another way). The scores are in each run's summary.
 name: Mutation
 
 on:
