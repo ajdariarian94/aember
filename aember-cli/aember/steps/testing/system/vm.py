@@ -291,12 +291,20 @@ class Vm:
     # -- device state ------------------------------------------------------
 
     def status(self) -> dict:
-        """/var/log/aember-status.json (PID 1's heartbeat), parsed."""
-        out = self.sh("cat /var/log/aember-status.json")
-        try:
-            return json.loads(out)
-        except json.JSONDecodeError as e:
-            raise self.fail(f"aember-status.json is no JSON ({e}): {out}") from e
+        """/var/log/aember-status.json (PID 1's heartbeat), parsed. PID 1
+        rewrites it in place, so a read can overlap a write: read again a few
+        times before calling it broken."""
+        for attempt in range(5):
+            out = self.sh("cat /var/log/aember-status.json")
+            try:
+                return json.loads(out)
+            except json.JSONDecodeError as e:
+                if attempt == 4:
+                    raise self.fail(
+                        f"aember-status.json is no JSON ({e}): {out}"
+                    ) from e
+                time.sleep(0.2)
+        raise AssertionError("unreachable")
 
     def states(self) -> dict[str, str]:
         """name -> state of every service and container in the status."""

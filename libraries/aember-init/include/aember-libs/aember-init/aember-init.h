@@ -93,6 +93,10 @@ class AemberInit {
   /// enough for Alive() (10 s stale limit), rare enough to leave the
   /// heartbeat as PID 1's only per-second work.
   static constexpr std::chrono::seconds kTick{3};
+  /// How often the status file is rewritten without a change (its PID 1
+  /// figures, the liveness timestamp); every state change rewrites it at
+  /// once (WakeStatus), so it never lags behind the services.
+  static constexpr std::chrono::seconds kStatusInterval{5};
   /// The reaper's /proc scan without a SIGCHLD, as a safety net.
   static constexpr std::chrono::seconds kRescan{30};
 
@@ -131,6 +135,9 @@ class AemberInit {
 
   void OnHeartbeat(const nlohmann::json& payload);
 
+  /// Rewrite the status file now (a service, container or the network
+  /// changed). Callable from any thread.
+  void WakeStatus();
   void OnServiceStateChange(const std::string& name, ProcessState old_state,
                             ProcessState new_state);
 

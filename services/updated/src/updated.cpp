@@ -414,8 +414,11 @@ bool Updater::WatchTrial(std::chrono::steady_clock::time_point now) {
     Log().info("this system is on trial: committing it after {} s healthy",
                config_.commit_after_s);
   }
+  // Missing, or a read that overlapped PID 1's rewrite (not JSON): no
+  // decision this tick, only the timeout counts.
   const auto status = ReadJson(options_.status_file);
-  if (status && Healthy(*status, config_.require_containers)) {
+  if (!status) {
+  } else if (Healthy(*status, config_.require_containers)) {
     const auto since = healthy_since_.value_or(now);
     healthy_since_ = since;
     if (now - since >= std::chrono::seconds{config_.commit_after_s}) {

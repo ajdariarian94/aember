@@ -235,6 +235,11 @@ TEST_F(UpdatedTest, AHealthyTrialIsCommitted) {
   Status(R"([{"name":"aember-netd","state":"running","type":"process"},
              {"name":"app","state":"running","type":"container"}])");
   EXPECT_FALSE(updater.WatchTrial(t0 + 10s));  // healthy since 10 s
+  // A torn read of the status file (not JSON) decides nothing: the
+  // healthy time keeps counting.
+  WriteFile(options.status_file, R"({"services":[{"name":"aember-ne)");
+  EXPECT_FALSE(updater.WatchTrial(t0 + 20s));
+  Status(R"([{"name":"aember-netd","state":"running","type":"process"}])");
   EXPECT_FALSE(updater.WatchTrial(t0 + 39s));
   EXPECT_TRUE(updater.WatchTrial(t0 + 40s));
   const auto s = State();

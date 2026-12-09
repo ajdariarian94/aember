@@ -53,6 +53,11 @@ struct Pid1Stats {
  *   payload["services"] = ...;
  *   status.WriteFile(payload, dir + "/aember-status.json");
  */
+/// What a rewrite of a file of @p old_size bytes writes: @p data, padded
+/// with spaces to at least @p old_size (still valid JSON), so the file never
+/// holds the new text followed by the old one's end.
+std::string PaddedRewrite(std::string_view data, std::size_t old_size);
+
 class StatusReporter {
  public:
   using Logger = aember::utils::logging::Logger;
@@ -64,7 +69,12 @@ class StatusReporter {
 
   /// Rewrites @p path in place with @p payload (one line of JSON). In place:
   /// the inode stays, so a reader that has the file open, or a bind mount of
-  /// the file itself, keeps seeing it. Errors are logged, never thrown.
+  /// the file itself, keeps seeing it. One write of PaddedRewrite(), then
+  /// the truncate: a reader in between sees the JSON and trailing spaces,
+  /// never the old text's tail. A read that overlaps the write itself can
+  /// still be torn (Linux doesn't make read() atomic against write() on a
+  /// file): readers treat text that isn't JSON as "read again", not as a
+  /// state. Errors are logged, never thrown.
   void WriteFile(const nlohmann::json& payload,
                  std::string_view path = kStatusFile) const;
 

@@ -224,4 +224,29 @@ TEST_F(HeartbeatTest, DestructorStopsHeartbeat) {
   EXPECT_EQ(count_before_destroy, count_after_destroy);
 }
 
+TEST_F(HeartbeatTest, WakeBeatsAtOnceWithALongInterval) {
+  // The status follows state changes at once, though the interval is long.
+  auto callback = GetCountingCallback();
+  heartbeat_ = std::make_unique<aember::device_health::Heartbeat>(
+      callback, std::chrono::hours(1));
+  heartbeat_->Start();
+  ASSERT_TRUE(WaitForHeartbeats(1, std::chrono::seconds(2)));
+  heartbeat_->Wake();
+  ASSERT_TRUE(WaitForHeartbeats(2, std::chrono::seconds(2)));
+  heartbeat_->Wake();
+  ASSERT_TRUE(WaitForHeartbeats(3, std::chrono::seconds(2)));
+}
+
+TEST_F(HeartbeatTest, StopDoesntWaitForTheInterval) {
+  auto callback = GetCountingCallback();
+  heartbeat_ = std::make_unique<aember::device_health::Heartbeat>(
+      callback, std::chrono::hours(1));
+  heartbeat_->Start();
+  ASSERT_TRUE(WaitForHeartbeats(1, std::chrono::seconds(2)));
+  const auto before = std::chrono::steady_clock::now();
+  heartbeat_->Stop();
+  EXPECT_LT(std::chrono::steady_clock::now() - before, std::chrono::seconds(1));
+  heartbeat_->Wake();  // harmless once stopped
+}
+
 }  // namespace aember_test::device_health

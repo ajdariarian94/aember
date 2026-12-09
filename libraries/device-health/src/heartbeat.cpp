@@ -51,16 +51,25 @@ void Heartbeat::Stop() {
 void Heartbeat::Run(std::stop_token stop_token) {
   while (!stop_token.stop_requested()) {
     Beep();
-
-    // std::this_thread::sleep_until lets the OS wake us precisely;
-    // we check the stop token after each sleep so Stop() is responsive.
-    std::this_thread::sleep_for(interval_);
+    // Until the interval is over, Wake() asks for a beat or Stop() for the
+    // end (the stop_token wakes the wait too).
+    std::unique_lock lock{wake_mutex_};
+    wake_cv_.wait_for(lock, stop_token, interval_, [this] { return wake_; });
+    wake_ = false;
   }
 }
 
 // ---------------------------------------------------------------------------
 // Beep
 // ---------------------------------------------------------------------------
+
+void Heartbeat::Wake() {
+  {
+    std::lock_guard lock{wake_mutex_};
+    wake_ = true;
+  }
+  wake_cv_.notify_one();
+}
 
 void Heartbeat::Beep() {
   try {

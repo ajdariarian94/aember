@@ -14,12 +14,14 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <sys/stat.h>
@@ -133,6 +135,34 @@ TEST(StatusReporterTest, WriteFileRewritesInPlace) {
   EXPECT_EQ(Read(path), R"({"a":1})");
   EXPECT_EQ(Inode(path), inode);
   fs::remove(path);
+}
+
+// Regression: the rewrite wrote the new text, then truncated: a reader in
+// between (aember-stats, aember-updated's health check, a system test) got
+// the new JSON followed by the old text's tail ("Extra data"). Seen in a
+// QEMU measurement once the status was rewritten on every change. (A read
+// can still overlap the one write itself: readers retry, see status.h.)
+TEST(StatusReporterTest, ARewriteNeverLeavesTheOldTail) {
+  // What is on disk after the one write, before the truncate.
+  const auto padded = aember::device_health::PaddedRewrite(R"({"a":1})", 20);
+  EXPECT_EQ(padded.size(), 20U);
+  EXPECT_EQ(nlohmann::json::parse(padded), nlohmann::json({{"a", 1}}));
+  EXPECT_EQ(aember::device_health::PaddedRewrite(R"({"a":1})", 3),
+            R"({"a":1})");
+
+  // After each rewrite, shorter or longer, the file is exactly the JSON.
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("status-rewrite-" + std::to_string(::getpid()) + ".json");
+  const aember::device_health::StatusReporter status;
+  for (const std::size_t n : {300U, 10U, 150U, 0U, 299U}) {
+    const nlohmann::json j{{"x", std::string(n, 'y')}};
+    status.WriteFile(j, path.string());
+    std::ifstream in{path};
+    std::stringstream ss;
+    ss << in.rdbuf();
+    EXPECT_EQ(ss.str(), j.dump());
+  }
+  std::filesystem::remove(path);
 }
 
 TEST(StatusReporterTest, WriteFileCreatesMissingFileAndSurvivesBadPath) {
