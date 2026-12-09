@@ -595,9 +595,11 @@ bool ContainerManager::Stop(ContainerEntry& e) {
     UnmountPath(e.config.rootfs, log_);
     e.init_wrapper = false;
 
-    // The SquashFS lowerdir can stay busy after the overlay is gone (the
-    // overlay superblock outlives its mount for a while; see TODO.md). Try
-    // for 1 s, then detach it lazily: the loop device clears itself
+    // At shutdown the SquashFS lowerdir can still be EBUSY after the overlay
+    // and its bind mounts are unmounted: something keeps the overlay
+    // superblock alive (cause not found yet; LXC monitor fds or a copy of
+    // the mount namespace are suspects). Try for 1 s, then detach it
+    // lazily: the loop device clears itself
     // (autoclear) once the last user lets go.
     bool unmounted = false;
     for (int i = 0; i < 10 && !unmounted; ++i) {
