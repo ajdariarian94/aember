@@ -190,10 +190,12 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           AEMBER_SIGNING_KEY: ${{ secrets.AEMBER_SIGNING_KEY }}
+        # The workspace belongs to the image's user (uid 1000) by now.
         run: |
-          mkdir -p build/ci-signing
-          ( umask 077; printf '%s\n' "$AEMBER_SIGNING_KEY" > build/ci-signing/release.key )
-          sudo chown -R 1000:1000 build/ci-signing
+          sudo install -d -o 1000 -g 1000 build
+          sudo install -d -o 1000 -g 1000 -m 700 build/ci-signing
+          printf '%s\n' "$AEMBER_SIGNING_KEY" \
+            | sudo install -o 1000 -g 1000 -m 600 /dev/stdin build/ci-signing/release.key
           echo "AEMBER_PACKAGE_KEY=/aember_ws/aember/build/ci-signing/release.key" >> "$GITHUB_ENV"
       - name: Build and pack x64 Release
         env:

@@ -47,6 +47,28 @@ aember::utils::logging::Logger& Log() {
   return log;
 }
 
+/// Typed reads of JSON from outside the process (files, the socket):
+/// nlohmann's value() throws when the key holds another type.
+std::string Text(const nlohmann::json& j, const char* key,
+                 std::string fallback = {}) {
+  if (!j.is_object()) return fallback;
+  const auto it = j.find(key);
+  return it != j.end() && it->is_string() ? it->get<std::string>() : fallback;
+}
+
+std::uint64_t Count(const nlohmann::json& j, const char* key) {
+  if (!j.is_object()) return 0;
+  const auto it = j.find(key);
+  return it != j.end() && it->is_number_unsigned() ? it->get<std::uint64_t>()
+                                                   : 0;
+}
+
+bool Flag(const nlohmann::json& j, const char* key) {
+  if (!j.is_object()) return false;
+  const auto it = j.find(key);
+  return it != j.end() && it->is_boolean() && it->get<bool>();
+}
+
 nlohmann::json Error(std::string message) {
   return {{"ok", false}, {"error", std::move(message)}};
 }
@@ -206,8 +228,8 @@ std::expected<UpdateConfig, std::string> ParseUpdateConfig(
 Release ReadRelease(const std::string& path) {
   Release r;
   if (const auto j = ReadJson(path); j && j->is_object()) {
-    r.version = j->value("version", "");
-    r.arch = j->value("arch", "");
+    r.version = Text(*j, "version");
+    r.arch = Text(*j, "arch");
   }
   return r;
 }
@@ -220,10 +242,10 @@ bool Healthy(const nlohmann::json& status, bool require_containers) {
   }
   return std::ranges::all_of(*services, [&](const nlohmann::json& s) {
     if (!s.is_object()) return false;
-    if (s.value("type", "process") == "container" && !require_containers) {
+    if (Text(s, "type", "process") == "container" && !require_containers) {
       return true;
     }
-    return s.value("state", "") == "running";
+    return Text(s, "state") == "running";
   });
 }
 
@@ -574,8 +596,8 @@ int RunClient(const UpdatedOptions& options, int argc, char** argv) {
       std::cerr << "aember-updated: " << answer.error() << "\n";
       return std::nullopt;
     }
-    if (!answer->value("ok", false)) {
-      std::cerr << "aember-updated: " << answer->value("error", "failed")
+    if (!Flag(*answer, "ok")) {
+      std::cerr << "aember-updated: " << Text(*answer, "error", "failed")
                 << "\n";
       return std::nullopt;
     }
@@ -620,11 +642,10 @@ int RunClient(const UpdatedOptions& options, int argc, char** argv) {
     const auto a = ask({{"op", "status"}});
     if (!a) return 1;
     const auto& install = (*a)["status"]["install"];
-    const auto state = install.value("state", "");
-    const auto total = install.value("total", std::uint64_t{0});
+    const auto state = Text(install, "state");
+    const auto total = Count(install, "total");
     if (total > 0) {
-      const auto percent =
-          install.value("written", std::uint64_t{0}) * 100 / total;
+      const auto percent = Count(install, "written") * 100 / total;
       if (percent / 10 != last_percent / 10) {
         std::cout << "writing: " << percent << " %\n" << std::flush;
         last_percent = percent;
@@ -633,10 +654,10 @@ int RunClient(const UpdatedOptions& options, int argc, char** argv) {
     if (state == "running") continue;
     if (state != "done") {
       std::cerr << "aember-updated: install failed: "
-                << install.value("error", "?") << "\n";
+                << Text(install, "error", "?") << "\n";
       return 1;
     }
-    std::cout << (*a)["status"].value("last_event", "installed") << "\n";
+    std::cout << Text((*a)["status"], "last_event", "installed") << "\n";
     break;
   }
   if (reboot) return ask({{"op", "reboot"}}) ? 0 : 1;
