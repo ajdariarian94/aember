@@ -50,10 +50,11 @@ aember::utils::logging::Logger& Log() {
 /// Typed reads of JSON from outside the process (files, the socket):
 /// nlohmann's value() throws when the key holds another type.
 std::string Text(const nlohmann::json& j, const char* key,
-                 std::string fallback = {}) {
-  if (!j.is_object()) return fallback;
+                 std::string_view fallback = {}) {
+  if (!j.is_object()) return std::string{fallback};
   const auto it = j.find(key);
-  return it != j.end() && it->is_string() ? it->get<std::string>() : fallback;
+  return it != j.end() && it->is_string() ? it->get<std::string>()
+                                          : std::string{fallback};
 }
 
 std::uint64_t Count(const nlohmann::json& j, const char* key) {
