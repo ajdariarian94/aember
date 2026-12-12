@@ -1,11 +1,14 @@
 """
 `aember rpi flash --device /dev/sdX`: write the SD image to a card.
 
-On WSL a USB card reader is only visible after `usbipd attach --wsl` (from
-Windows, usbipd-win). The dev container is privileged and sees the host's
-block devices, including WSL's own virtual disks: every write is checked
-first and refused unless the device is removable, not a virtual disk, not
-larger than an SD card, big enough for the image and not mounted. The user
+On native Linux a card reader is a disk as soon as it's plugged in. On WSL
+it is only visible after `usbipd attach --wsl` (from Windows, usbipd-win).
+Without --device the command lists the disks it could write to, and on WSL
+how to attach the reader if there are none. The dev container is
+privileged and sees the host's block devices, including WSL's own virtual
+disks: every write is checked first and refused unless the device is
+removable, not a virtual disk, not larger than an SD card, big enough for
+the image and not mounted. The user
 confirms the exact device before anything is written.
 """
 
@@ -30,6 +33,7 @@ class BlockDevice:
     size: int
     removable: bool
     model: str
+    usb: bool = False
 
 
 def describe(device: str, sys_block: Path = Path("/sys/block")) -> BlockDevice:
@@ -51,7 +55,61 @@ def describe(device: str, sys_block: Path = Path("/sys/block")) -> BlockDevice:
         size=int(read("size") or 0) * 512,
         removable=read("removable") == "1",
         model=read("device/model") or read("device/name"),
+        # /sys/block/sdX links into the USB device tree for USB readers
+        usb="/usb" in base.resolve().as_posix(),
     )
+
+
+def candidates(sys_block: Path = Path("/sys/block")) -> list[BlockDevice]:
+    """Disks that look like a card or stick: removable or on USB, not a
+    virtual disk, with a medium in (size > 0)."""
+    out = []
+    for base in sorted(sys_block.iterdir()) if sys_block.is_dir() else []:
+        device = f"/dev/{base.name}"
+        if not _DEVICE.match(device):
+            continue
+        dev = describe(device, sys_block)
+        if dev.size == 0 or "virtual disk" in dev.model.lower():
+            continue
+        if dev.removable or dev.usb:
+            out.append(dev)
+    return out
+
+
+def on_wsl(osrelease: Path = Path("/proc/sys/kernel/osrelease")) -> bool:
+    """WSL's kernel (also seen from a container on it) says "microsoft"."""
+    try:
+        return "microsoft" in osrelease.read_text().lower()
+    except OSError:
+        return False
+
+
+WSL_ATTACH = (
+    "On WSL, Windows keeps USB devices until usbipd-win hands one over:\n"
+    "  1. once: winget install --exact dorssel.usbipd-win\n"
+    "  2. once per reader, admin PowerShell: usbipd list, then\n"
+    "     usbipd bind --busid <BUSID>\n"
+    "  3. after every plug-in, PowerShell: usbipd attach --wsl --busid <BUSID>"
+)
+
+
+def no_device_message(
+    found: list[BlockDevice], command: str, kind: str, wsl: bool
+) -> str:
+    """What `<command>` without --device prints: the disks to choose from,
+    or how to make the reader appear."""
+    if found:
+        example = f"{command} -d {found[0].path}"
+        lines = [f"Give the disk to write with --device, e.g. {example}:"]
+        for d in found:
+            how = "removable" if d.removable else "USB, not removable: --force"
+            lines.append(
+                f"  {d.path}  {d.size / 1024**3:6.1f} GiB  "
+                f"{d.model or 'unknown model'}  ({how})"
+            )
+        return "\n".join(lines)
+    text = f"No disk found that looks like {kind}: plug in the card reader or stick."
+    return f"{text}\n{WSL_ATTACH}" if wsl else text
 
 
 def problems(
