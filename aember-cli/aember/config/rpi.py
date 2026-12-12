@@ -45,10 +45,12 @@ enable_uart=1
 disable_overscan=1
 """
 
-# One line. The last console= is /dev/console (aember's console and debug
-# shell): the GPIO serial port. Add aember.shell=1 for a shell at boot.
+# One line. The last console= is /dev/console (aember's log and the `d`
+# debug shell): the HDMI screen with a USB keyboard (the VC4 driver,
+# aember-resources v0.1.17). The kernel also logs to the GPIO serial port.
+# Add aember.shell=1 for a shell at boot.
 CMDLINE_TXT = (
-    "console=tty1 console=ttyS1,115200 "
+    "console=ttyS1,115200 console=tty1 "
     f"root=LABEL={ROOT_LABEL} rootfstype=ext4 rootwait rw {KERNEL_QUIET}\n"
 )
 

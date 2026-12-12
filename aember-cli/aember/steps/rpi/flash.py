@@ -143,7 +143,8 @@ def problems(
 
 
 RPI_DONE = (
-    "Done: put the card into the Raspberry Pi 4. Serial console: "
+    "Done: put the card into the Raspberry Pi 4. The console is on HDMI "
+    "(USB keyboard: `d` opens the debug shell); kernel messages also on "
     "GPIO 14/15, 115200 8N1."
 )
 
