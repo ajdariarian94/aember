@@ -550,8 +550,13 @@ privileged helper container of the dev image (`steps/launching/chroot.py`).
   /sys/class/block devices, and `ResolveDevice` waits up to 30 s for the
   card. Serial console: GPIO 14/15 (mini UART, `ttyS1`), 115200 8N1;
   that is /dev/console, so `d` there opens the debug shell.
-- `aember rpi flash --device /dev/sdX`: on WSL first attach the card
-  reader with usbipd-win (`usbipd attach --wsl`). Refuses virtual disks
+- `aember rpi flash --device /dev/sdX`: on native Linux the reader is a
+  disk as soon as it's plugged in (`/dev/sdX`, or `/dev/mmcblkN` for a
+  built-in slot); on WSL first attach it with usbipd-win (`usbipd attach
+  --wsl`). Without `--device` it lists the disks that look like a card
+  (removable or on USB, not virtual, medium in) and, on WSL with none
+  found, the usbipd-win steps (`flash.candidates`, `no_device_message`;
+  `aember usb flash` too). Refuses virtual disks
   (always), non-removable or >256 GiB devices (unless `--force`), devices
   smaller than the image and mounted ones; asks before writing (`dd` via
   sudo). Or write the image from Windows with Raspberry Pi Imager

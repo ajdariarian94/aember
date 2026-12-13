@@ -25,14 +25,26 @@ def image(
 
 
 def flash(
-    device: str = typer.Option(..., "--device", "-d", help="The card, e.g. /dev/sdX"),
+    device: str = typer.Option(
+        None, "--device", "-d", help="The card, e.g. /dev/sdX (omit: list them)"
+    ),
     image_file: Path = typer.Option(None, "--image", help="Default: the built image"),
     yes: bool = typer.Option(False, "--yes", help="Don't ask before writing"),
     force: bool = typer.Option(
         False, "--force", help="Allow non-removable or large devices"
     ),
 ):
-    """Write the SD image to a card (on WSL: `usbipd attach --wsl` first)."""
+    """Write the SD image to a card (without --device: list the cards)."""
+    if device is None:
+        typer.echo(
+            flash_step.no_device_message(
+                flash_step.candidates(),
+                "aember rpi flash",
+                "an SD card",
+                flash_step.on_wsl(),
+            )
+        )
+        raise typer.Exit(1)
     root = Context().root
     try:
         flash_step.flash(
