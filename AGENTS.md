@@ -170,7 +170,7 @@ aember-resources (`../aember-resources`,
 <https://github.com/ajdariarian94/aember-resources>) builds the low-level
 pieces with kas/Yocto and publishes them as assets of the GitHub release
 `v<version>`. The version aember uses is pinned in
-`aember-cli/aember/config/resources.py` (`RESOURCES_VERSION`, now `0.1.14`;
+`aember-cli/aember/config/resources.py` (`RESOURCES_VERSION`, now `0.1.17`;
 all 8 targets, with the opt-in packages).
 
 `aember fetch-resources` (also the first step of `aember qemu build`,
@@ -548,8 +548,11 @@ privileged helper container of the dev image (`steps/launching/chroot.py`).
   `root=LABEL=aember-root rootwait`. aember has no udev, so
   `RootManager::FindBlockDevice` reads the ext4 superblocks of
   /sys/class/block devices, and `ResolveDevice` waits up to 30 s for the
-  card. Serial console: GPIO 14/15 (mini UART, `ttyS1`), 115200 8N1;
-  that is /dev/console, so `d` there opens the debug shell.
+  card. Console: the HDMI screen (`tty1`, VC4 driver built into the
+  kernel since aember-resources v0.1.17) is last on the command line, so
+  it is /dev/console: aember's log and `d` on a USB keyboard (debug
+  shell). The kernel also logs to GPIO 14/15 (mini UART, `ttyS1`),
+  115200 8N1.
 - `aember rpi flash --device /dev/sdX`: on native Linux the reader is a
   disk as soon as it's plugged in (`/dev/sdX`, or `/dev/mmcblkN` for a
   built-in slot); on WSL first attach it with usbipd-win (`usbipd attach

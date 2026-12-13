@@ -12,9 +12,11 @@ class RpiConfigTest(unittest.TestCase):
         self.assertEqual(rpi.CMDLINE_TXT.count("\n"), 1)
         self.assertIn(f"root=LABEL={rpi.ROOT_LABEL}", rpi.CMDLINE_TXT)
         self.assertIn("rootwait", rpi.CMDLINE_TXT)
-        # The last console= is /dev/console: the GPIO serial port.
+        # The last console= is /dev/console: the HDMI screen (tty1); the
+        # GPIO serial port gets the kernel log too.
         consoles = re.findall(r"console=(\S+)", rpi.CMDLINE_TXT)
-        self.assertTrue(consoles[-1].startswith("ttyS1"))
+        self.assertEqual(consoles[-1], "tty1")
+        self.assertTrue(consoles[0].startswith("ttyS1"))
 
     def test_qemu_raspi_boots_without_the_watchdog(self):
         # QEMU's raspi machines reset the moment the BCM2835 watchdog starts.
