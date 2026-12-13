@@ -56,11 +56,13 @@ set(CMAKE_FIND_ROOT_PATH
 
 # vcpkg's nlohmann_json, as in the build: the SDK sysroot has its own since
 # aember-resources v0.1.16, whose include directory is the sysroot's
-# /usr/include, which as -isystem breaks libstdc++'s #include_next
-# ('stdlib.h' file not found).
+# /usr/include, which as -isystem breaks libstdc++'s #include_next ('stdlib.h'
+# file not found).
 set(nlohmann_json_DIR
     "${AEMBER_VCPKG_INSTALLED}/share/nlohmann_json"
-    CACHE PATH "" FORCE
+    CACHE PATH
+          ""
+          FORCE
 )
 find_package(
   nlohmann_json
