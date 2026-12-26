@@ -90,12 +90,17 @@ class DebugShell {
   pid_t SpawnShell(const std::string& console);
   /// Wait until the shell is reaped or the listener is stopped.
   void WaitForShell(std::stop_token st, pid_t pid);
-  /// Mute/unmute the console log and tell on_console_.
+  /// Mute/unmute the console log and tell on_console_. A virtual
+  /// console a UI switched to graphics mode (Qt's linuxfb: KD_GRAPHICS, so
+  /// kernel text doesn't draw over it) goes to text mode for the shell and
+  /// back to graphics when it exits.
   void ShellOwnsConsole(bool owns);
 
   OnSpawn on_spawn_;
   IsAlive is_alive_;
   OnConsole on_console_;
+  std::string console_;            ///< the shell's console (SpawnShell)
+  bool restore_graphics_ = false;  ///< it was in KD_GRAPHICS before
   int wake_pipe_[2] = {-1, -1};
   std::jthread thread_;
   aember::utils::logging::Logger log_;
