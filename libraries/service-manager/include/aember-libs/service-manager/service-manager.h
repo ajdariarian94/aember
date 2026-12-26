@@ -148,6 +148,7 @@ class ServiceManager {
     ProcessConfig config;
     ProcessState state = ProcessState::Stopped;
     pid_t pid = -1;
+    int pidfd = -1;  ///< for signals; closed when the exit is handled
     /// Restarts in a row; reset by a run of at least `stable_run`.
     unsigned int restarts = 0;
     std::chrono::steady_clock::time_point started_at{};
