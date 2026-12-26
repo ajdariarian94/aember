@@ -9,18 +9,11 @@ find_package(
 add_executable(
   process-manager-unittest
   src/process-manager.cpp
-  src/restart-properties.cpp
-)
-
-target_include_directories(
-  process-manager-unittest
-  PRIVATE ${AEMBER_TEST_SUPPORT_DIR}
 )
 
 target_link_libraries(
   process-manager-unittest
   PRIVATE aember-libs::process-manager
-          aember-libs::child-supervisor
           GTest::gtest_main
 )
 

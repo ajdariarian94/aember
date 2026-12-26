@@ -29,7 +29,7 @@ namespace aember::child_supervisor {
  *  - reaping exited children via waitpid on SIGCHLD
  *  - diagnostic logging of child lifecycle events
  *
- * It does not own restart logic — that belongs to ProcessManager.
+ * It does not own restart logic — that belongs to ServiceManager.
  *
  * Reaping in PID 1: ReapZombies() is the only place that should collect
  * children. It never calls waitpid(-1): other code in the same process

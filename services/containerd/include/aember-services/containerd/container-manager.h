@@ -37,7 +37,7 @@ inline constexpr const char* kLxcPath = "/var/lib/aember/containers";
  *
  * When LXC starts a container it creates an init process inside the container
  * namespace. That process has a PID visible from the host — ContainerManager
- * tracks those PIDs. ProcessManager must never see them.
+ * tracks those PIDs. ServiceManager must never see them.
  *
  * PID dispatch contract (with ServiceManager):
  *   ServiceManager::HandleExit calls HandleExit on both managers in order.
@@ -94,7 +94,7 @@ class ContainerManager {
   /**
    * Called by ServiceManager when ChildSupervisor delivers an exit event.
    * Returns true if @p pid belongs to a container tracked here.
-   * Returns false if unknown — caller should try ProcessManager::HandleExit.
+   * Returns false if unknown — caller should try ServiceManager::HandleExit.
    */
   bool HandleExit(pid_t pid, int exit_code);
 

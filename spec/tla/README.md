@@ -29,7 +29,7 @@ dependency graph too). This is the design reference for that work.
 | `Start(n)`: a waiting entry whose dependencies all run starts; independent entries in any order (= in parallel) | `ServiceManager::StartInternal` + `CheckDependencies` |
 | `Ready(n)`: started (no ipc), or `ready` received, or `ready_timeout` passed | `MarkReady`, `CheckReadyTimeouts` |
 | `Crash(n)`: the environment; bounded by `MaxCrashes` | |
-| `OnFailure(n)`: restart unless `max_restarts` is used up (then `gave_up`) | `ProcessManager::ScheduleRestart`, `ContainerManager::NextRestart` |
+| `OnFailure(n)`: restart unless `max_restarts` is used up (then `gave_up`) | `ServiceManager::ScheduleRestart`, `ContainerManager::NextRestart` |
 | `RestartDue(n)`: after `restart_delay` it waits for its dependencies again | restart callback → `ServiceManager::Start` |
 | `Stabilize(n)`: a run that lasts resets the count | `ProcessConfig::stable_run`, containerd's `kStableRun` (both 60 s) |
 | `Shutdown`, `Stop(n)`, `Finish`: dependents stop first, pending restarts are cancelled, then `pid1::Finish` | `AemberInit::RequestShutdown`, `ServiceManager::StopAll`, `pid1::Finish` |
@@ -76,11 +76,11 @@ callback dereferenced a null pointer in PID 1 (kernel panic instead of
 reboot/poweroff). TLC's trace (`RestartDuringShutdown`): Load → netd starts
 and runs → netd crashes → restart scheduled → Shutdown → others stop →
 restart due → netd starts. Fixed: `ServiceManager::StopAll` first calls
-`ProcessManager::CancelRestarts()` (stops and joins pending restart threads;
+`ServiceManager::CancelRestarts()` (from StopAll) (stops and joins pending restart threads;
 none is scheduled until `StartAll` calls `EnableRestarts()`), and an entry
 that wasn't running is `Stopped` right away. Regression tests:
 `ServiceManagerTest.StopAllCancelsAPendingRestart`,
-`ProcessManagerTest.CancelRestartsStopsPendingAndNewOnes`.
+`SupervisionRestartTest.StopAllStopsPendingAndNewRestarts`.
 
 ### Where the code differs from the model
 

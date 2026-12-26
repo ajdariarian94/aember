@@ -11,7 +11,6 @@
  */
 
 #include <aember-libs/child-supervisor/child-supervisor.h>
-#include <aember-libs/process-manager/process-manager.h>
 #include <aember-libs/service-manager/dependency-resolver.h>
 #include <aember-libs/service-manager/service-manager.h>
 #include <aember-libs/utils/ipc/channel.h>
@@ -35,8 +34,8 @@ namespace {
 
 using aember::service_manager::DependencyResolver;
 using aember::service_manager::ServiceManager;
-using ProcessManager = aember::process_manager::ProcessManager;
-using State = ProcessManager::ProcessState;
+using State = ServiceManager::ProcessState;
+using Config = ServiceManager::ProcessConfig;
 using namespace std::chrono_literals;
 
 // ---------------------------------------------------------------------------
@@ -113,12 +112,12 @@ class ServiceManagerTest : public ::testing::Test {
       : resolver_([this](const std::string& name) {
           return sm_ && sm_->GetState(name) == State::Running;
         }) {
-    processes_.SetChannelCallback(
+    sm_ = std::make_unique<ServiceManager>(resolver_, supervisor_);
+    sm_->SetChannelCallback(
         [this](const std::string& name, aember::utils::ipc::Channel ch) {
           std::lock_guard lock{mutex_};
           channels_[name] = std::move(ch);
         });
-    sm_ = std::make_unique<ServiceManager>(processes_, resolver_, supervisor_);
     sm_->SetStateChangeCallback(
         [this](const std::string& name, State, State to) {
           std::lock_guard lock{mutex_};
@@ -128,17 +127,16 @@ class ServiceManagerTest : public ::testing::Test {
 
   ~ServiceManagerTest() override { sm_.reset(); }
 
-  /// Register a `sleep 30` process in both managers.
+  /// Register a `sleep 30` service.
   void AddSleeper(const std::string& name, std::vector<std::string> deps = {}) {
-    ProcessManager::ProcessConfig cfg;
+    Config cfg;
     cfg.name = name;
     cfg.executable = "sleep";
     cfg.args = {"30"};
     cfg.dependencies = std::move(deps);
     cfg.restart_on_failure = false;
     cfg.stop_timeout = 2s;
-    ASSERT_TRUE(processes_.AddProcess(cfg));
-    ASSERT_TRUE(sm_->AddProcess(name));
+    ASSERT_TRUE(sm_->Add(cfg));
   }
 
   /// Names in the order they reached Running.
@@ -164,7 +162,7 @@ class ServiceManagerTest : public ::testing::Test {
   void AddIpcService(const std::string& name, std::vector<std::string> deps,
                      bool sends_ready,
                      std::chrono::milliseconds ready_timeout = 30s) {
-    ProcessManager::ProcessConfig cfg;
+    Config cfg;
     cfg.name = name;
     cfg.executable = "sh";
     cfg.args = {"-c",
@@ -175,8 +173,7 @@ class ServiceManagerTest : public ::testing::Test {
     cfg.stop_timeout = 2s;
     cfg.ipc = true;
     cfg.ready_timeout = ready_timeout;
-    ASSERT_TRUE(processes_.AddProcess(cfg));
-    ASSERT_TRUE(sm_->AddProcess(name));
+    ASSERT_TRUE(sm_->Add(cfg));
   }
 
   /// Wait for the service's "ready" on its channel (what PID 1's hub does).
@@ -192,7 +189,6 @@ class ServiceManagerTest : public ::testing::Test {
     return msg && aember::utils::ipc::TypeOf(*msg) == "ready";
   }
 
-  ProcessManager processes_;
   std::map<std::string, aember::utils::ipc::Channel> channels_;
   aember::child_supervisor::ChildSupervisor supervisor_;
   DependencyResolver resolver_;
@@ -202,8 +198,7 @@ class ServiceManagerTest : public ::testing::Test {
   std::vector<std::pair<std::string, State>> transitions_;
 };
 
-TEST_F(ServiceManagerTest, AddRequiresRegistrationInProcessManager) {
-  EXPECT_FALSE(sm_->AddProcess("unknown"));
+TEST_F(ServiceManagerTest, AddRegistersAStoppedService) {
   EXPECT_FALSE(sm_->Has("unknown"));
   AddSleeper("known");
   EXPECT_TRUE(sm_->Has("known"));
@@ -214,20 +209,20 @@ TEST_F(ServiceManagerTest, StartAndStopAProcess) {
   AddSleeper("s");
   ASSERT_TRUE(sm_->Start("s"));
   EXPECT_EQ(sm_->GetState("s"), State::Running);
-  const auto pid = processes_.GetPid("s");
+  const auto pid = sm_->GetPid("s");
   ASSERT_TRUE(pid.has_value());
   EXPECT_TRUE(supervisor_.IsTracked(*pid));
   EXPECT_EQ(::kill(*pid, 0), 0);
 
   // Starting again is a no-op.
   EXPECT_TRUE(sm_->Start("s"));
-  EXPECT_EQ(processes_.GetPid("s"), pid);
+  EXPECT_EQ(sm_->GetPid("s"), pid);
 
   const auto t0 = std::chrono::steady_clock::now();
   EXPECT_TRUE(sm_->Stop("s"));
   EXPECT_LT(std::chrono::steady_clock::now() - t0, 1500ms);
   EXPECT_EQ(sm_->GetState("s"), State::Stopped);
-  EXPECT_FALSE(processes_.GetPid("s").has_value());
+  EXPECT_FALSE(sm_->GetPid("s").has_value());
 }
 
 // Regression: Stop() held the manager's mutex while stopping; the state
@@ -290,14 +285,14 @@ TEST_F(ServiceManagerTest, StartRefusesWhileADependencyIsDown) {
 TEST_F(ServiceManagerTest, CrashIsReportedThroughHandleExit) {
   AddSleeper("s");
   ASSERT_TRUE(sm_->Start("s"));
-  const pid_t pid = *processes_.GetPid("s");
+  const pid_t pid = *sm_->GetPid("s");
   ASSERT_EQ(::kill(pid, SIGKILL), 0);
   int status = 0;
   ASSERT_EQ(::waitpid(pid, &status, 0), pid);
 
   sm_->HandleExit(pid, status);
   EXPECT_EQ(sm_->GetState("s"), State::Failed);
-  EXPECT_FALSE(processes_.GetPid("s").has_value());
+  EXPECT_FALSE(sm_->GetPid("s").has_value());
 }
 
 TEST_F(ServiceManagerTest, HandleExitOfAStrangerIsIgnored) {
@@ -310,9 +305,9 @@ TEST_F(ServiceManagerTest, HandleExitOfAStrangerIsIgnored) {
 TEST_F(ServiceManagerTest, RestartGivesANewProcess) {
   AddSleeper("s");
   ASSERT_TRUE(sm_->Start("s"));
-  const pid_t before = *processes_.GetPid("s");
+  const pid_t before = *sm_->GetPid("s");
   ASSERT_TRUE(sm_->Restart("s"));
-  const auto after = processes_.GetPid("s");
+  const auto after = sm_->GetPid("s");
   ASSERT_TRUE(after.has_value());
   EXPECT_NE(*after, before);
   EXPECT_EQ(sm_->GetState("s"), State::Running);
@@ -321,10 +316,9 @@ TEST_F(ServiceManagerTest, RestartGivesANewProcess) {
 TEST_F(ServiceManagerTest, RemoveStopsAndForgets) {
   AddSleeper("s");
   ASSERT_TRUE(sm_->Start("s"));
-  const pid_t pid = *processes_.GetPid("s");
+  const pid_t pid = *sm_->GetPid("s");
   EXPECT_TRUE(sm_->Remove("s"));
   EXPECT_FALSE(sm_->Has("s"));
-  EXPECT_FALSE(processes_.HasProcess("s"));
   // The process is gone (Stop collected it).
   EXPECT_NE(::kill(pid, 0), 0);
 }
@@ -446,35 +440,32 @@ TEST_F(ServiceManagerTest, StopAllStopsDependentsFirst) {
 // already destroyed ServiceManager). Found by spec/tla/StartGraph.tla
 // (NoStartAfterShutdown, model RestartDuringShutdown).
 TEST_F(ServiceManagerTest, StopAllCancelsAPendingRestart) {
-  processes_.SetRestartCallback(
-      [this](const std::string& name) { sm_->Start(name); });
-  ProcessManager::ProcessConfig cfg;
+  Config cfg;
   cfg.name = "s";
   cfg.executable = "sleep";
   cfg.args = {"30"};
   cfg.restart_on_failure = true;
   cfg.restart_delay = 300ms;
   cfg.stop_timeout = 2s;
-  ASSERT_TRUE(processes_.AddProcess(cfg));
-  ASSERT_TRUE(sm_->AddProcess("s"));
+  ASSERT_TRUE(sm_->Add(cfg));
   ASSERT_TRUE(sm_->Start("s"));
 
-  const pid_t pid = *processes_.GetPid("s");
+  const pid_t pid = *sm_->GetPid("s");
   ASSERT_EQ(::kill(pid, SIGKILL), 0);
   int status = 0;
   ASSERT_EQ(::waitpid(pid, &status, 0), pid);
   sm_->HandleExit(pid, status);  // a restart in 300 ms
-  ASSERT_EQ(processes_.GetState("s"), State::Restarting);
+  ASSERT_EQ(sm_->GetState("s"), State::Restarting);
 
   sm_->StopAll();
   EXPECT_EQ(sm_->GetState("s"), State::Stopped);
   std::this_thread::sleep_for(600ms);
-  EXPECT_FALSE(processes_.GetPid("s").has_value());
+  EXPECT_FALSE(sm_->GetPid("s").has_value());
   EXPECT_EQ(sm_->GetState("s"), State::Stopped);
 
   // StartAll turns restarts back on.
   sm_->StartAll();
-  ASSERT_TRUE(processes_.GetPid("s").has_value());
+  ASSERT_TRUE(sm_->GetPid("s").has_value());
 }
 
 }  // namespace

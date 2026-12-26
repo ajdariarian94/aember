@@ -1,80 +1,103 @@
 /**
  * @file service-manager.cpp
  * @author Arian Ajdari
- * @brief ServiceManager implementation (processes only).
- * @version 0.6
- * @date 2026-11-17
+ * @brief ServiceManager implementation: one table per service, one lock.
+ * @version 0.7
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2025, Aember, All rights reserved.
  */
 
+#include <aember-libs/process-manager/process-manager.h>
 #include <aember-libs/service-manager/service-manager.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <condition_variable>
 #include <ranges>
+#include <system_error>
 #include <thread>
+
+#include <signal.h>
+#include <sys/wait.h>
 
 namespace aember::service_manager {
 
-using ProcessState = aember::process_manager::ProcessManager::ProcessState;
+using ProcessState = ServiceManager::ProcessState;
+using Clock = std::chrono::steady_clock;
 
 // ---------------------------------------------------------------------------
 // Ctor / Dtor
 // ---------------------------------------------------------------------------
 
 ServiceManager::ServiceManager(
-    aember::process_manager::ProcessManager& process_manager,
     DependencyResolver& dependency_resolver,
     aember::child_supervisor::ChildSupervisor& supervisor)
-    : process_manager_(process_manager),
-      dependency_resolver_(dependency_resolver),
-      child_supervisor_(supervisor) {
-  process_manager_.SetExitCallback([this](const std::string& name, pid_t, int) {
-    std::lock_guard lock{mutex_};
-    ready_deadline_.erase(name);
-    SetState(name, process_manager_.GetState(name));
-  });
-
+    : dependency_resolver_(dependency_resolver), child_supervisor_(supervisor) {
   log_.info("ServiceManager initialized");
 }
 
 ServiceManager::~ServiceManager() {
   StopAll();
+  std::lock_guard lock{mutex_};
+  for (const auto& [pid, name] : pid_to_name_) {
+    log_.info("Killing '{}' (pid {})", name, pid);
+    ::kill(pid, SIGKILL);
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 
-bool ServiceManager::AddProcess(std::string_view name) {
-  if (!process_manager_.HasProcess(name)) {
-    log_.error("AddProcess: '{}' not registered in ProcessManager", name);
+bool ServiceManager::Add(const ProcessConfig& config) {
+  if (config.name.empty()) {
+    log_.error("Cannot add a service with an empty name");
     return false;
   }
-
+  if (config.executable.empty()) {
+    log_.error("Cannot add service '{}' with an empty executable", config.name);
+    return false;
+  }
   std::lock_guard lock{mutex_};
-  states_[std::string{name}] = ProcessState::Stopped;
-  log_.info("Registered process '{}'", name);
+  if (services_.contains(config.name)) {
+    log_.warn("Service '{}' already registered", config.name);
+    return false;
+  }
+  services_[config.name].config = config;
+  log_.info("Registered '{}' ({})", config.name, config.executable);
   return true;
 }
 
 bool ServiceManager::Remove(std::string_view name) {
-  StopInternal(name);
-
-  std::lock_guard lock{mutex_};
-  const std::string key{name};
-
-  if (!states_.contains(key)) {
-    log_.warn("Remove: '{}' not found", name);
-    return false;
+  if (!Stop(name)) {
+    if (!Has(name)) {
+      log_.warn("Remove: '{}' not found", name);
+      return false;
+    }
   }
-
-  process_manager_.RemoveProcess(name);
-  states_.erase(key);
-  waiting_.erase(key);
-  ready_deadline_.erase(key);
+  std::lock_guard lock{mutex_};
+  const auto it = services_.find(std::string{name});
+  if (it == services_.end()) { return false; }
+  if (it->second.pid >= 0) { pid_to_name_.erase(it->second.pid); }
+  services_.erase(it);
   log_.info("Removed '{}'", name);
   return true;
+}
+
+std::vector<ServiceManager::ProcessConfig> ServiceManager::Load(
+    std::string_view source, std::string_view services_dir) {
+  aember::utils::config::ConfigError error;
+  parser_.SetServicesDir(std::string{services_dir});
+  if (!parser_.ParseFile(std::string{source}, error)) {
+    log_.error("Failed to load services from '{}': {}", source, error.message);
+    return {};
+  }
+  for (const auto& [name, why] : parser_.GetSkipped()) {
+    log_.error("Service '{}' not started: {}", name, why);
+  }
+  log_.info("Loaded service configs from '{}'", source);
+  return parser_.GetProcesses();
 }
 
 // ---------------------------------------------------------------------------
@@ -86,28 +109,29 @@ bool ServiceManager::Start(std::string_view name) {
 }
 
 DependencyResolver::DependencyGraph ServiceManager::Graph() const {
+  std::lock_guard lock{mutex_};
   DependencyResolver::DependencyGraph graph;
-  for (const auto& cfg : process_manager_.GetConfigs()) {
-    graph[cfg.name] = cfg.dependencies;
+  for (const auto& [name, s] : services_) {
+    graph[name] = s.config.dependencies;
   }
   return graph;
 }
 
 bool ServiceManager::StartInternal(std::string_view name, bool is_restart) {
   const std::string key{name};
+  const auto already = [](ProcessState st) {
+    return st == ProcessState::Running || st == ProcessState::Starting;
+  };
 
   {
     std::lock_guard lock{mutex_};
-
-    if (!states_.contains(key)) {
+    const auto it = services_.find(key);
+    if (it == services_.end()) {
       log_.error("Start: '{}' not registered", name);
       return false;
     }
-
-    const auto state = states_.at(key);
-    if (state == ProcessState::Running || state == ProcessState::Starting) {
-      return true;
-    }
+    if (already(it->second.state)) { return true; }
+    if (it->second.state == ProcessState::Stopping) { return false; }
   }
 
   // Without the lock: the resolver asks whether each dependency is running,
@@ -117,78 +141,103 @@ bool ServiceManager::StartInternal(std::string_view name, bool is_restart) {
     // restarts, which happen while a dependency may itself be restarting).
     log_.info("'{}' waits for its dependencies", name);
     std::lock_guard lock{mutex_};
-    if (states_.contains(key)) { waiting_.insert(key); }
+    if (const auto it = services_.find(key); it != services_.end()) {
+      it->second.waiting = true;
+    }
     return false;
   }
 
-  const auto config = process_manager_.GetConfig(key);
+  pid_t pid = -1;
+  bool needs_ready = false;
   {
+    // Spawn under the lock: an exit the reaper reports right away waits
+    // until the pid is recorded.
     std::lock_guard lock{mutex_};
+    const auto it = services_.find(key);
     // Another thread may have started (or removed) it meanwhile.
-    const auto it = states_.find(key);
-    if (it == states_.end()) { return false; }
-    if (it->second == ProcessState::Running ||
-        it->second == ProcessState::Starting) {
-      return true;
+    if (it == services_.end()) { return false; }
+    Service& s = it->second;
+    if (already(s.state)) { return true; }
+    if (s.state == ProcessState::Stopping) { return false; }
+    s.waiting = false;
+    SetState(key, s, ProcessState::Starting);
+    log_.info("Starting '{}'{}", name, is_restart ? " (restart)" : "");
+
+    // `ipc`: a channel pair; the child gets its end as fd 3. Ours goes to
+    // the owner (PID 1's hub) before the fork: what the hub sends on Add
+    // (e.g. "console muted" while a debug shell is open) is then already
+    // waiting when the daemon starts.
+    aember::utils::ipc::Channel theirs;
+    if (s.config.ipc) {
+      auto pair = aember::utils::ipc::Channel::Pair();
+      if (!pair) {
+        log_.error("'{}': no channel: {}", name, pair.error());
+        SetState(key, s, ProcessState::Failed);
+        return false;
+      }
+      if (channel_callback_) { channel_callback_(key, std::move(pair->first)); }
+      theirs = std::move(pair->second);
     }
-    waiting_.erase(key);
-    SetState(key, ProcessState::Starting);
-  }
 
-  log_.info("Starting '{}'{}", name, is_restart ? " (restart)" : "");
+    pid = aember::process_manager::Spawn(s.config,
+                                         theirs.Valid() ? theirs.Fd() : -1);
+    if (pid < 0) {
+      log_.error("fork() failed for '{}': {}",
+                 name,
+                 std::system_category().message(errno));
+      SetState(key, s, ProcessState::Failed);
+      return false;
+    }
+    s.pid = pid;
+    s.started_at = Clock::now();
+    pid_to_name_[pid] = key;
+    log_.info("Started '{}' (pid {})", name, pid);
 
-  const auto pid = process_manager_.Start(name);
-  const bool success = pid.has_value();
-  if (success) { child_supervisor_.AddChild(*pid, key); }
-
-  const bool needs_ready = success && config && config->ipc;
-  {
-    std::lock_guard lock{mutex_};
-    if (needs_ready) {
-      ready_deadline_[key] =
-          std::chrono::steady_clock::now() + config->ready_timeout;
+    if (s.config.ipc) {
+      s.ready_deadline = s.started_at + s.config.ready_timeout;
+      needs_ready = true;
     } else {
-      SetState(key, success ? ProcessState::Running : ProcessState::Failed);
+      SetState(key, s, ProcessState::Running);
     }
   }
 
-  if (success && !needs_ready) { StartWaiting(); }
-  return success;
+  child_supervisor_.AddChild(pid, key);
+  if (!needs_ready) { StartWaiting(); }
+  return true;
 }
 
 void ServiceManager::MarkReady(std::string_view name) {
   {
     std::lock_guard lock{mutex_};
-    const std::string key{name};
-    if (ready_deadline_.erase(key) == 0) {
+    const auto it = services_.find(std::string{name});
+    if (it == services_.end() || !it->second.ready_deadline) {
       log_.debug("'{}' ready, but no start was waiting for it", name);
       return;
     }
+    it->second.ready_deadline.reset();
     log_.info("'{}' is ready", name);
-    SetState(key, ProcessState::Running);
+    SetState(it->first, it->second, ProcessState::Running);
   }
   StartWaiting();
 }
 
 bool ServiceManager::AwaitingReady() const {
   std::lock_guard lock{mutex_};
-  return !ready_deadline_.empty();
+  return std::ranges::any_of(services_, [](const auto& kv) {
+    return kv.second.ready_deadline.has_value();
+  });
 }
 
 void ServiceManager::CheckReadyTimeouts() {
   bool changed = false;
   {
     std::lock_guard lock{mutex_};
-    const auto now = std::chrono::steady_clock::now();
-    for (auto it = ready_deadline_.begin(); it != ready_deadline_.end();) {
-      if (now < it->second) {
-        ++it;
-        continue;
-      }
-      log_.warn("'{}' didn't report ready in time; treating it as up",
-                it->first);
-      SetState(it->first, ProcessState::Running);
-      it = ready_deadline_.erase(it);
+    const auto now = Clock::now();
+    for (auto& [name, s] : services_) {
+      if (!s.ready_deadline || now < *s.ready_deadline) { continue; }
+      log_.warn("'{}' didn't report ready in time; treating it as up", name);
+      s.ready_deadline.reset();
+      SetState(name, s, ProcessState::Running);
       changed = true;
     }
   }
@@ -199,55 +248,205 @@ void ServiceManager::StartWaiting() {
   std::vector<std::string> candidates;
   {
     std::lock_guard lock{mutex_};
-    candidates.assign(waiting_.begin(), waiting_.end());
+    for (const auto& [name, s] : services_) {
+      if (s.waiting) { candidates.push_back(name); }
+    }
   }
   for (const auto& name : candidates) { StartInternal(name, false); }
 }
 
 bool ServiceManager::Stop(std::string_view name) {
-  return StopInternal(name);
-}
-
-bool ServiceManager::StopInternal(std::string_view name) {
   const std::string key{name};
+  pid_t pid = -1;
+  std::chrono::milliseconds stop_timeout{};
   {
     std::lock_guard lock{mutex_};
-
-    if (!states_.contains(key)) {
+    const auto it = services_.find(key);
+    if (it == services_.end()) {
       log_.error("Stop: '{}' not registered", name);
       return false;
     }
-
-    waiting_.erase(key);
-    ready_deadline_.erase(key);
-    const auto state = states_.at(key);
-    if (state == ProcessState::Stopped || state == ProcessState::Stopping) {
+    Service& s = it->second;
+    s.waiting = false;
+    s.ready_deadline.reset();
+    if (s.state == ProcessState::Stopped || s.state == ProcessState::Stopping) {
       return true;
     }
-
-    SetState(key, ProcessState::Stopping);
-  }
-
-  // Without the lock: ProcessManager reports the exit through a callback
-  // that takes mutex_ (std::mutex, not recursive).
-  process_manager_.Stop(name);
-
-  // Nothing was running (failed, or a restart pending): no exit will be
-  // reported, so it is stopped now.
-  if (!process_manager_.GetPid(name)) {
-    std::lock_guard lock{mutex_};
-    const auto it = states_.find(key);
-    if (it != states_.end() && it->second == ProcessState::Stopping) {
-      SetState(key, ProcessState::Stopped);
+    if (s.pid < 0) {
+      // Nothing running (failed, or a restart pending, which then sees the
+      // state and doesn't start it): stopped now.
+      SetState(key, s, ProcessState::Stopped);
+      return true;
     }
+    SetState(key, s, ProcessState::Stopping);
+    pid = s.pid;
+    stop_timeout = s.config.stop_timeout;
   }
-  return true;
+
+  log_.info("Stopping '{}' (pid {}) — SIGTERM", name, pid);
+  ::kill(pid, SIGTERM);
+
+  // In PID 1 the reaper collects the child and calls HandleExit, which drops
+  // the pid. Without a reaper (tests, plain processes) we collect it
+  // ourselves and call HandleExit so the bookkeeping matches.
+  const auto exited = [&] {
+    if (int status = 0; ::waitpid(pid, &status, WNOHANG) == pid) {
+      HandleExit(pid, status);
+      return true;
+    }
+    std::lock_guard lock{mutex_};
+    return !pid_to_name_.contains(pid);
+  };
+
+  const auto deadline = Clock::now() + stop_timeout;
+  while (Clock::now() < deadline) {
+    if (exited()) {
+      log_.info("'{}' exited after SIGTERM", name);
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
+  }
+
+  // Only kill the pid while it is still ours: after a reap it may be reused.
+  if (exited()) { return true; }
+  log_.warn("'{}' did not exit after SIGTERM — SIGKILL", name);
+  ::kill(pid, SIGKILL);
+  // SIGKILL can't be ignored: wait until it is collected (by us or the
+  // reaper), so Stop() returns with the state Stopped, not Stopping and a
+  // zombie, also without a reaper.
+  const auto kill_deadline = Clock::now() + std::chrono::seconds{2};
+  while (Clock::now() < kill_deadline) {
+    if (exited()) { return true; }
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+  }
+  log_.error("'{}' (pid {}) still there after SIGKILL", name, pid);
+  return false;
 }
 
 bool ServiceManager::Restart(std::string_view name) {
-  if (!StopInternal(name)) { return false; }
+  if (!Stop(name)) { return false; }
   std::this_thread::sleep_for(std::chrono::milliseconds{100});
   return StartInternal(name, true);
+}
+
+// ---------------------------------------------------------------------------
+// Exits and restarts
+// ---------------------------------------------------------------------------
+
+bool ServiceManager::HandleExit(pid_t pid, int exit_code) {
+  std::lock_guard lock{mutex_};
+  const auto pit = pid_to_name_.find(pid);
+  if (pit == pid_to_name_.end()) { return false; }
+  const std::string name = std::move(pit->second);
+  pid_to_name_.erase(pit);
+  const auto it = services_.find(name);
+  if (it == services_.end()) { return true; }
+  Service& s = it->second;
+  s.pid = -1;
+  s.ready_deadline.reset();
+
+  const bool was_stopping = s.state == ProcessState::Stopping;
+  const bool clean_exit = WIFEXITED(exit_code) && WEXITSTATUS(exit_code) == 0;
+
+  // It ran fine for a while: a fresh failure, max_restarts counts again.
+  if (Clock::now() - s.started_at >= s.config.stable_run) { s.restarts = 0; }
+
+  if (was_stopping || clean_exit) {
+    log_.info("'{}' (pid {}) stopped (exit_code={})", name, pid, exit_code);
+    SetState(name, s, ProcessState::Stopped);
+  } else {
+    log_.warn("'{}' (pid {}) exited unexpectedly (exit_code={})",
+              name,
+              pid,
+              exit_code);
+    SetState(name, s, ProcessState::Failed);
+  }
+  if (!was_stopping) { ScheduleRestart(name, s); }
+  return true;
+}
+
+void ServiceManager::ScheduleRestart(const std::string& name, Service& s) {
+  if (!s.config.restart_on_failure) {
+    log_.info("Restart disabled for '{}'", name);
+    return;
+  }
+  if (!restarts_enabled_) {
+    log_.info("Not restarting '{}': shutting down", name);
+    return;
+  }
+  if (s.config.max_restarts > 0 && s.restarts >= s.config.max_restarts) {
+    log_.error("'{}' reached max restarts ({}), giving up",
+               name,
+               s.config.max_restarts);
+    SetState(name, s, ProcessState::Failed);
+    return;
+  }
+  ++s.restarts;
+  SetState(name, s, ProcessState::Restarting);
+  const auto delay = s.config.restart_delay;
+  log_.info("Scheduling restart #{} for '{}' in {}ms",
+            s.restarts,
+            name,
+            delay.count());
+
+  // The thread never takes mutex_ before its delay, and CancelRestarts
+  // (which joins it) is never called with mutex_ held: no deadlock.
+  auto done = std::make_shared<std::atomic<bool>>(false);
+  std::jthread thread{[this, name, delay, done](std::stop_token st) {
+    struct Done {
+      std::atomic<bool>& flag;
+      ~Done() { flag = true; }
+    } mark{*done};
+    // An exception escaping a thread calls std::terminate: fatal in PID 1.
+    try {
+      // Interruptible: CancelRestarts stops a pending restart at once.
+      std::mutex m;
+      std::unique_lock wait_lock{m};
+      std::condition_variable_any{}.wait_for(
+          wait_lock, st, delay, [] { return false; });
+      if (st.stop_requested()) return;
+      {
+        // Stopped (or removed) meanwhile: no restart.
+        std::lock_guard lock{mutex_};
+        const auto it = services_.find(name);
+        if (it == services_.end() ||
+            it->second.state != ProcessState::Restarting) {
+          return;
+        }
+      }
+      log_.info("Restarting '{}'", name);
+      StartInternal(name, true);
+    } catch (const std::exception& e) {
+      log_.error("Restart of '{}' failed: {}", name, e.what());
+    } catch (...) { log_.error("Restart of '{}' failed", name); }
+  }};
+
+  std::lock_guard restarts_lock{restarts_mutex_};
+  if (!restarts_enabled_) {
+    // CancelRestarts() ran since the check above: cancelled too. Stopped
+    // here (without waiting: the thread checks the token before it takes
+    // mutex_, which we hold) and joined by the list's owner.
+    thread.request_stop();
+  }
+  std::erase_if(restarts_, [](PendingRestart& r) {
+    if (!r.done->load()) return false;
+    r.thread.join();  // finished: joining is immediate
+    return true;
+  });
+  restarts_.push_back({std::move(done), std::move(thread)});
+}
+
+void ServiceManager::CancelRestarts() {
+  restarts_enabled_ = false;
+  std::list<PendingRestart> pending;
+  {
+    std::lock_guard lock{restarts_mutex_};
+    pending.swap(restarts_);
+  }
+  if (!pending.empty()) {
+    log_.info("Cancelling {} pending restart(s)", pending.size());
+  }
+  pending.clear();  // request_stop + join each (outside every lock)
 }
 
 // ---------------------------------------------------------------------------
@@ -255,12 +454,14 @@ bool ServiceManager::Restart(std::string_view name) {
 // ---------------------------------------------------------------------------
 
 void ServiceManager::StartAll() {
-  process_manager_.EnableRestarts();
+  restarts_enabled_ = true;
   const auto order = dependency_resolver_.ResolveStartOrder(Graph());
   {
     std::lock_guard lock{mutex_};
     for (const auto& name : order) {
-      if (states_.contains(name)) { waiting_.insert(name); }
+      if (const auto it = services_.find(name); it != services_.end()) {
+        it->second.waiting = true;
+      }
     }
   }
   for (const auto& name : order) {
@@ -272,10 +473,10 @@ void ServiceManager::StopAll() {
   // First: a restart pending now would otherwise fire during (or after) the
   // shutdown and start its service again, or call into a destroyed
   // ServiceManager (spec/tla/StartGraph.tla, NoStartAfterShutdown).
-  process_manager_.CancelRestarts();
+  CancelRestarts();
   {
     std::lock_guard lock{mutex_};
-    waiting_.clear();
+    for (auto& [name, s] : services_) { s.waiting = false; }
   }
   // Dependents first: the reverse of the start order, then anything the
   // resolver left out (cycles, unknown dependencies).
@@ -287,7 +488,7 @@ void ServiceManager::StopAll() {
     }
   }
   for (const auto& name : order) {
-    if (Has(name)) { StopInternal(name); }
+    if (Has(name)) { Stop(name); }
   }
 }
 
@@ -297,32 +498,36 @@ void ServiceManager::StopAll() {
 
 bool ServiceManager::Has(std::string_view name) const {
   std::lock_guard lock{mutex_};
-  return states_.contains(std::string{name});
+  return services_.contains(std::string{name});
 }
 
-ServiceManager::ProcessState ServiceManager::GetState(
-    std::string_view name) const {
+ProcessState ServiceManager::GetState(std::string_view name) const {
   std::lock_guard lock{mutex_};
-  auto it = states_.find(std::string{name});
-  return it != states_.end() ? it->second : ProcessState::Failed;
+  const auto it = services_.find(std::string{name});
+  return it != services_.end() ? it->second.state : ProcessState::Failed;
 }
 
 std::vector<std::string> ServiceManager::GetNames() const {
   std::lock_guard lock{mutex_};
   std::vector<std::string> names;
-  names.reserve(states_.size());
-  std::ranges::transform(states_,
-                         std::back_inserter(names),
-                         [](const auto& kv) { return kv.first; });
+  names.reserve(services_.size());
+  for (const auto& [name, _] : services_) { names.push_back(name); }
   return names;
 }
 
-// ---------------------------------------------------------------------------
-// SIGCHLD integration
-// ---------------------------------------------------------------------------
+std::optional<pid_t> ServiceManager::GetPid(std::string_view name) const {
+  std::lock_guard lock{mutex_};
+  const auto it = services_.find(std::string{name});
+  if (it == services_.end() || it->second.pid < 0) { return std::nullopt; }
+  return it->second.pid;
+}
 
-void ServiceManager::HandleExit(pid_t pid, int exit_code) {
-  process_manager_.HandleExit(pid, exit_code);
+std::optional<ServiceManager::ProcessConfig> ServiceManager::GetConfig(
+    std::string_view name) const {
+  std::lock_guard lock{mutex_};
+  const auto it = services_.find(std::string{name});
+  if (it == services_.end()) { return std::nullopt; }
+  return it->second.config;
 }
 
 // ---------------------------------------------------------------------------
@@ -334,17 +539,17 @@ void ServiceManager::SetStateChangeCallback(StateChangeCallback callback) {
   state_change_callback_ = std::move(callback);
 }
 
-void ServiceManager::SetState(const std::string& name, ProcessState new_state) {
-  auto it = states_.find(name);
-  if (it == states_.end()) { return; }
+void ServiceManager::SetChannelCallback(ChannelCallback callback) {
+  std::lock_guard lock{mutex_};
+  channel_callback_ = std::move(callback);
+}
 
-  const auto old = it->second;
+void ServiceManager::SetState(const std::string& name, Service& s,
+                              ProcessState new_state) {
+  const auto old = s.state;
   if (old == new_state) { return; }
-
-  it->second = new_state;
-
+  s.state = new_state;
   log_.info("'{}': {} -> {}", name, ToString(old), ToString(new_state));
-
   if (state_change_callback_) { state_change_callback_(name, old, new_state); }
 }
 

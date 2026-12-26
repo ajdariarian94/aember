@@ -14,12 +14,12 @@
 #include <aember-libs/device-health/status.h>
 #include <aember-libs/module-loader/module-loader.h>
 #include <aember-libs/mount-manager/mount-manager.h>
-#include <aember-libs/process-manager/process-manager.h>
 #include <aember-libs/root-manager/root-manager.h>
 #include <aember-libs/service-manager/dependency-resolver.h>
 #include <aember-libs/service-manager/service-manager.h>
 #include <aember-libs/utils/ipc/hub.h>
 #include <aember-libs/utils/logging/logging.h>
+#include <aember-libs/utils/process/process-state.h>
 #include <aember-libs/utils/shell/debug-shell.h>
 #include <aember-libs/utils/signal/signal.h>
 #include <aember-libs/utils/watchdog/watchdog.h>
@@ -59,7 +59,7 @@ struct InitOptions {
 class AemberInit {
  public:
   using DebugShell = aember::utils::shell::DebugShell;
-  using ProcessState = aember::process_manager::ProcessManager::ProcessState;
+  using ProcessState = aember::utils::process::ProcessState;
   using Logger = aember::utils::logging::Logger;
   using ShutdownAction = pid1::ShutdownAction;
 
@@ -175,11 +175,10 @@ class AemberInit {
 
   std::unique_ptr<aember::device_health::StatusReporter> status_;
   // ---------------------------------------------------------------------------
-  // Service stack — order matters: process_manager_ and dependency_resolver_
+  // Service stack — order matters: dependency_resolver_
   // must outlive service_manager_
   // ---------------------------------------------------------------------------
 
-  std::unique_ptr<aember::process_manager::ProcessManager> process_manager_;
   std::unique_ptr<aember::service_manager::DependencyResolver>
       dependency_resolver_;
   std::unique_ptr<aember::service_manager::ServiceManager> service_manager_;

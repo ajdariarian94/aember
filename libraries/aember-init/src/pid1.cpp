@@ -71,8 +71,8 @@ void BlockInitSignals() {
   pthread_sigmask(SIG_BLOCK, &set, nullptr);
 
   // A blocked mask survives exec, so services would start with SIGTERM
-  // blocked. Unblock in every fork() child (ProcessManager, modprobe, ip,
-  // debug shell). Must be async-signal-safe: sigprocmask only.
+  // blocked. Unblock in every fork() child (process_manager::Spawn, modprobe,
+  // ip, debug shell). Must be async-signal-safe: sigprocmask only.
   pthread_atfork(nullptr, nullptr, [] {
     const sigset_t s = InitSignalSet();
     // NOLINTNEXTLINE(concurrency-mt-unsafe): atfork child handler: one thread
