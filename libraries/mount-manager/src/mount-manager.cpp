@@ -251,6 +251,8 @@ bool MountManager::Unmount(std::string_view target, bool force) {
   if (::umount2(target_str.c_str(), flags) != 0) {
     if (errno == EINVAL || errno == ENOENT) {
       log_.debug("{} was not mounted", target);
+      std::lock_guard lock{mutex_};
+      std::erase(mounted_targets_, target_str);
       return true;
     }
     log_.error("Failed to unmount {}: {}",
@@ -268,7 +270,7 @@ bool MountManager::Unmount(std::string_view target, bool force) {
   return true;
 }
 
-void MountManager::UnmountAll(bool force) {
+bool MountManager::UnmountAll(bool force) {
   log_.info("Unmounting all tracked filesystems...");
 
   // A copy: Unmount() removes each target from the list (iterating the list
@@ -282,8 +284,18 @@ void MountManager::UnmountAll(bool force) {
     Unmount(target, force);
   }
 
+  // Unmount() drops what it unmounted; what failed stays for a retry (the
+  // list used to be cleared regardless, forgetting mounts still there).
   std::lock_guard lock{mutex_};
-  mounted_targets_.clear();
+  if (!mounted_targets_.empty()) {
+    log_.warn("{} filesystem(s) still mounted", mounted_targets_.size());
+  }
+  return mounted_targets_.empty();
+}
+
+std::vector<std::string> MountManager::TrackedTargets() const {
+  std::lock_guard lock{mutex_};
+  return mounted_targets_;
 }
 
 // ---------------------------------------------------------------------------

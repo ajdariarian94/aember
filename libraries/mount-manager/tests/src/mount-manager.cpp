@@ -159,8 +159,33 @@ TEST_F(MountManagerTest, UnmountNonExistentPath) {
 // ---------------------------------------------------------------------------
 
 TEST_F(MountManagerTest, UnmountAllWithNoMounts) {
-  // Should not crash when there are no mounts
-  manager_->UnmountAll();
+  EXPECT_TRUE(manager_->UnmountAll());
+}
+
+TEST(MountPointTest, UnmountAllKeepsWhatItCouldNotUnmount) {
+  // Regression: UnmountAll cleared its list even when an unmount failed, so
+  // a busy mount was forgotten and never retried.
+  if (::geteuid() != 0) GTEST_SKIP() << "needs root";
+  AEMBER_REQUIRE_PRIVATE_MOUNTS();
+  const auto target = std::filesystem::temp_directory_path() /
+                      ("aember-busy-all-" + std::to_string(::getpid()));
+  aember::mount_manager::MountManager mm;
+  ASSERT_TRUE(mm.Mount({.source = "tmpfs",
+                        .target = target.string(),
+                        .fstype = "tmpfs",
+                        .flags = 0,
+                        .data = "size=1m"}));
+  {
+    std::ofstream busy{target / "open"};  // an open file: EBUSY
+    ASSERT_TRUE(busy.good());
+    EXPECT_FALSE(mm.UnmountAll());
+    EXPECT_EQ(mm.TrackedTargets(), std::vector<std::string>{target.string()});
+    EXPECT_TRUE(mm.IsMounted(target.string()));
+  }
+  EXPECT_TRUE(mm.UnmountAll());
+  EXPECT_TRUE(mm.TrackedTargets().empty());
+  EXPECT_FALSE(mm.IsMounted(target.string()));
+  std::filesystem::remove(target);
 }
 
 TEST_F(MountManagerTest, UnmountAllTwice) {

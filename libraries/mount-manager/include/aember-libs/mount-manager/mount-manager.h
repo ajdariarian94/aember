@@ -85,8 +85,13 @@ class MountManager {
   /** Unmount @p target. Optionally force with MNT_FORCE. */
   bool Unmount(std::string_view target, bool force = false);
 
-  /** Unmount all tracked targets in reverse mount order. */
-  void UnmountAll(bool force = false);
+  /** Unmount all tracked targets in reverse mount order. A target whose
+   *  unmount fails stays tracked (a later call tries again). Returns true
+   *  when none is left. */
+  bool UnmountAll(bool force = false);
+
+  /** The tracked targets, in mount order. */
+  [[nodiscard]] std::vector<std::string> TrackedTargets() const;
 
   // ---------------------------------------------------------------------------
   // Utilities
