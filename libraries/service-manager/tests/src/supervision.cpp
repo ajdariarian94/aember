@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -287,6 +288,42 @@ TEST(SupervisionLifecycleTest, IpcServiceGetsItsChannelOnFd3) {
 // ---------------------------------------------------------------------------
 // Exits and restarts
 // ---------------------------------------------------------------------------
+
+// A program that can't be started is a failed run: restarted per its
+// policy (it may appear later), given up after max_restarts.
+TEST(SupervisionRestartTest, MissingProgramFailsAndIsRetried) {
+  // Before the manager: its destructor still reports state changes.
+  std::vector<State> states;
+  std::mutex mutex;
+  Manager m;
+  auto cfg = SleepConfig("missing");
+  cfg.executable = "/nonexistent/aember-test-binary";
+  cfg.restart_on_failure = true;
+  cfg.max_restarts = 2;
+  cfg.restart_delay = 10ms;
+  cfg.stable_run = 10s;
+  m->SetStateChangeCallback([&](const std::string&, State, State to) {
+    std::lock_guard lock{mutex};
+    states.push_back(to);
+  });
+  ASSERT_TRUE(m->Add(cfg));
+  EXPECT_FALSE(m->Start("missing"));
+  for (int i = 0; i < 100; ++i) {
+    {
+      std::lock_guard lock{mutex};
+      if (std::ranges::count(states, State::Starting) == 3 &&
+          states.back() == State::Failed) {
+        break;
+      }
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_FALSE(m->GetPid("missing").has_value());
+  std::lock_guard lock{mutex};
+  EXPECT_EQ(std::ranges::count(states, State::Starting), 3);  // 1 + 2
+  EXPECT_EQ(std::ranges::count(states, State::Restarting), 2);
+  EXPECT_EQ(states.back(), State::Failed);
+}
 
 // Found by `aember mutate`: nothing checked how the exit status is recorded.
 // Without restarts the status shows in the state: exit 0 is Stopped,

@@ -18,8 +18,10 @@
 #include <system_error>
 #include <thread>
 
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 namespace aember::service_manager {
 
@@ -40,9 +42,11 @@ ServiceManager::ServiceManager(
 ServiceManager::~ServiceManager() {
   StopAll();
   std::lock_guard lock{mutex_};
-  for (const auto& [pid, name] : pid_to_name_) {
-    log_.info("Killing '{}' (pid {})", name, pid);
-    ::kill(pid, SIGKILL);
+  for (auto& [name, s] : services_) {
+    if (s.pid < 0) { continue; }
+    log_.info("Killing '{}' (pid {})", name, s.pid);
+    aember::process_manager::SendSignal({s.pid, s.pidfd}, SIGKILL);
+    if (s.pidfd >= 0) { ::close(s.pidfd); }
   }
 }
 
@@ -80,6 +84,7 @@ bool ServiceManager::Remove(std::string_view name) {
   const auto it = services_.find(std::string{name});
   if (it == services_.end()) { return false; }
   if (it->second.pid >= 0) { pid_to_name_.erase(it->second.pid); }
+  if (it->second.pidfd >= 0) { ::close(it->second.pidfd); }
   services_.erase(it);
   log_.info("Removed '{}'", name);
   return true;
@@ -179,16 +184,22 @@ bool ServiceManager::StartInternal(std::string_view name, bool is_restart) {
       theirs = std::move(pair->second);
     }
 
-    pid = aember::process_manager::Spawn(s.config,
-                                         theirs.Valid() ? theirs.Fd() : -1);
-    if (pid < 0) {
-      log_.error("fork() failed for '{}': {}",
+    const auto spawned = aember::process_manager::Spawn(
+        s.config, theirs.Valid() ? theirs.Fd() : -1);
+    if (spawned.pid < 0) {
+      // E.g. the program is missing: a failed run, restarted per its policy
+      // (it may appear later, on a filesystem mounted after boot).
+      log_.error("Could not start '{}': {}",
                  name,
                  std::system_category().message(errno));
+      s.started_at = Clock::now();
       SetState(key, s, ProcessState::Failed);
+      ScheduleRestart(key, s);
       return false;
     }
+    pid = spawned.pid;
     s.pid = pid;
+    s.pidfd = spawned.pidfd;
     s.started_at = Clock::now();
     pid_to_name_[pid] = key;
     log_.info("Started '{}' (pid {})", name, pid);
@@ -258,6 +269,7 @@ void ServiceManager::StartWaiting() {
 bool ServiceManager::Stop(std::string_view name) {
   const std::string key{name};
   pid_t pid = -1;
+  int pidfd = -1;  // our own copy: HandleExit closes the service's
   std::chrono::milliseconds stop_timeout{};
   {
     std::lock_guard lock{mutex_};
@@ -280,11 +292,19 @@ bool ServiceManager::Stop(std::string_view name) {
     }
     SetState(key, s, ProcessState::Stopping);
     pid = s.pid;
+    if (s.pidfd >= 0) { pidfd = ::fcntl(s.pidfd, F_DUPFD_CLOEXEC, 0); }
     stop_timeout = s.config.stop_timeout;
   }
+  struct CloseFd {
+    int fd;
+    ~CloseFd() {
+      if (fd >= 0) { ::close(fd); }
+    }
+  } close_pidfd{pidfd};
+  const aember::process_manager::Spawned process{pid, pidfd};
 
   log_.info("Stopping '{}' (pid {}) — SIGTERM", name, pid);
-  ::kill(pid, SIGTERM);
+  aember::process_manager::SendSignal(process, SIGTERM);
 
   // In PID 1 the reaper collects the child and calls HandleExit, which drops
   // the pid. Without a reaper (tests, plain processes) we collect it
@@ -307,10 +327,11 @@ bool ServiceManager::Stop(std::string_view name) {
     std::this_thread::sleep_for(std::chrono::milliseconds{50});
   }
 
-  // Only kill the pid while it is still ours: after a reap it may be reused.
+  // Only kill the pid while it is still ours: after a reap it may be reused
+  // (the pidfd makes this safe anyway, where the kernel has it).
   if (exited()) { return true; }
   log_.warn("'{}' did not exit after SIGTERM — SIGKILL", name);
-  ::kill(pid, SIGKILL);
+  aember::process_manager::SendSignal(process, SIGKILL);
   // SIGKILL can't be ignored: wait until it is collected (by us or the
   // reaper), so Stop() returns with the state Stopped, not Stopping and a
   // zombie, also without a reaper.
@@ -343,6 +364,10 @@ bool ServiceManager::HandleExit(pid_t pid, int exit_code) {
   if (it == services_.end()) { return true; }
   Service& s = it->second;
   s.pid = -1;
+  if (s.pidfd >= 0) {
+    ::close(s.pidfd);
+    s.pidfd = -1;
+  }
   s.ready_deadline.reset();
 
   const bool was_stopping = s.state == ProcessState::Stopping;

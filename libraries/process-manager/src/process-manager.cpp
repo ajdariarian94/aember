@@ -1,8 +1,9 @@
 /**
  * @file process-manager.cpp
  * @author Arian Ajdari
- * @brief Spawn(): fork/exec of a service (stdout/stderr through the output
- *        relay, the ipc channel on fd 3). ServiceManager supervises.
+ * @brief Spawn(): posix_spawn of a service (stdout/stderr through the output
+ *        relay, the ipc channel on fd 3) and its pidfd. ServiceManager
+ *        supervises.
  * @version 0.4
  * @date 2026-12-27
  *
@@ -14,9 +15,11 @@
 #include <aember-libs/utils/logging/logging.h>
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <vector>
@@ -25,6 +28,8 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <spawn.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 namespace {
@@ -139,69 +144,131 @@ class OutputRelay {
 
 namespace aember::process_manager {
 
-pid_t Spawn(const ProcessConfig& config, int ipc_fd) {
+namespace {
+
+/// environ with @p overrides set (replaced or appended), as "K=V" strings.
+std::vector<std::string> Environment(
+    const std::map<std::string, std::string>& overrides) {
+  std::vector<std::string> env;
+  for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
+    const std::string_view entry{*e};
+    const auto key = entry.substr(0, entry.find('='));
+    if (!overrides.contains(std::string{key})) { env.emplace_back(entry); }
+  }
+  for (const auto& [key, value] : overrides) {
+    std::string entry{key};
+    entry.append("=").append(value);
+    env.push_back(std::move(entry));
+  }
+  return env;
+}
+
+/// RAII for the posix_spawn attribute and file-action objects.
+struct SpawnSetup {
+  posix_spawn_file_actions_t actions{};
+  posix_spawnattr_t attr{};
+  SpawnSetup() {
+    posix_spawn_file_actions_init(&actions);
+    posix_spawnattr_init(&attr);
+  }
+  ~SpawnSetup() {
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+  }
+  SpawnSetup(const SpawnSetup&) = delete;
+  SpawnSetup& operator=(const SpawnSetup&) = delete;
+};
+
+}  // namespace
+
+Spawned Spawn(const ProcessConfig& config, int ipc_fd) {
+  SpawnSetup setup;
+  // PID 1 blocks signals for its signalfd: the child starts with none
+  // blocked and every handler at its default.
+  sigset_t none;
+  sigemptyset(&none);
+  sigset_t all;
+  sigfillset(&all);
+  posix_spawnattr_setsigmask(&setup.attr, &none);
+  posix_spawnattr_setsigdefault(&setup.attr, &all);
+  posix_spawnattr_setflags(&setup.attr,
+                           POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+
   // stdout/stderr through the relay (falls back to inheriting ours).
   const auto [out_read, out_write] = OutputRelay::Pipe();
-  const pid_t pid = ::fork();
-
-  if (pid < 0) {
-    if (out_read >= 0) {
-      ::close(out_read);
-      ::close(out_write);
-    }
-    return -1;
+  if (out_write >= 0) {
+    posix_spawn_file_actions_adddup2(&setup.actions, out_write, STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&setup.actions, out_write, STDERR_FILENO);
   }
 
-  if (pid == 0) {
-    // Unblock all signals in the child: PID 1 blocks them for signalfd,
-    // but child processes must receive signals normally.
-    sigset_t all_signals;
-    sigfillset(&all_signals);
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): fork child: one thread
-    sigprocmask(SIG_UNBLOCK, &all_signals, nullptr);
-
-    if (out_write >= 0) {
-      dup2(out_write, STDOUT_FILENO);  // dup2 clears close-on-exec
-      dup2(out_write, STDERR_FILENO);
+  // The channel as fd 3. dup2 clears close-on-exec, but not on itself:
+  // an fd that already is 3 goes through a copy first.
+  int ipc_copy = -1;
+  if (ipc_fd >= 0) {
+    const int kFd = aember::utils::ipc::kInheritedFd;
+    int from = ipc_fd;
+    if (ipc_fd == kFd) {
+      ipc_copy = ::fcntl(ipc_fd, F_DUPFD_CLOEXEC, kFd + 1);
+      from = ipc_copy;
     }
-
-    if (ipc_fd >= 0) {
-      const int kFd = aember::utils::ipc::kInheritedFd;
-      if (ipc_fd == kFd) {
-        fcntl(kFd, F_SETFD, 0);  // keep it across exec
-      } else {
-        dup2(ipc_fd, kFd);  // dup2 clears close-on-exec
-      }
-    }
-
-    if (!config.working_directory.empty()) {
-      std::ignore = chdir(config.working_directory.c_str());
-    }
-
-    for (const auto& [key, value] : config.environment) {
-      // fork child before exec: one thread.
-      // NOLINTNEXTLINE(concurrency-mt-unsafe)
-      setenv(key.c_str(), value.c_str(), 1);
-    }
-
-    std::vector<char*> argv;
-    argv.reserve(config.args.size() + 2);
-    argv.push_back(const_cast<char*>(config.executable.c_str()));
-    std::ranges::transform(
-        config.args, std::back_inserter(argv), [](const auto& a) {
-          return const_cast<char*>(a.c_str());
-        });
-    argv.push_back(nullptr);
-
-    execvp(config.executable.c_str(), argv.data());
-    _exit(1);
+    posix_spawn_file_actions_adddup2(&setup.actions, from, kFd);
   }
 
-  if (out_read >= 0) {
-    ::close(out_write);
-    OutputRelay::Get().Add(out_read, config.name);
+  if (!config.working_directory.empty()) {
+    posix_spawn_file_actions_addchdir_np(&setup.actions,
+                                         config.working_directory.c_str());
   }
-  return pid;
+
+  std::vector<char*> argv;
+  argv.reserve(config.args.size() + 2);
+  argv.push_back(const_cast<char*>(config.executable.c_str()));
+  std::ranges::transform(
+      config.args, std::back_inserter(argv), [](const std::string& a) {
+        return const_cast<char*>(a.c_str());
+      });
+  argv.push_back(nullptr);
+
+  auto env = Environment(config.environment);
+  std::vector<char*> envp;
+  envp.reserve(env.size() + 1);
+  std::ranges::transform(
+      env, std::back_inserter(envp), [](const std::string& e) {
+        return const_cast<char*>(e.c_str());
+      });
+  envp.push_back(nullptr);
+
+  // posix_spawn (clone with CLONE_VM|CLONE_VFORK in glibc and musl): no
+  // copy of a multi-threaded PID 1's address space, nothing but exec in the
+  // child, and a failed exec is reported here.
+  pid_t pid = -1;
+  const int err = ::posix_spawnp(&pid,
+                                 config.executable.c_str(),
+                                 &setup.actions,
+                                 &setup.attr,
+                                 argv.data(),
+                                 envp.data());
+  if (ipc_copy >= 0) { ::close(ipc_copy); }
+  if (out_write >= 0) { ::close(out_write); }
+  if (err != 0) {
+    if (out_read >= 0) { ::close(out_read); }
+    errno = err;
+    return {};
+  }
+  if (out_read >= 0) { OutputRelay::Get().Add(out_read, config.name); }
+
+  // A pidfd: signals reach this process even if its pid is reused later.
+  const int pidfd =
+      static_cast<int>(::syscall(SYS_pidfd_open, pid, 0));  // NOLINT(*-vararg)
+  return {pid, pidfd};
+}
+
+bool SendSignal(const Spawned& process, int signal) {
+  if (process.pidfd >= 0) {
+    // NOLINTNEXTLINE(*-vararg)
+    return ::syscall(
+               SYS_pidfd_send_signal, process.pidfd, signal, nullptr, 0) == 0;
+  }
+  return process.pid > 0 && ::kill(process.pid, signal) == 0;
 }
 
 }  // namespace aember::process_manager
