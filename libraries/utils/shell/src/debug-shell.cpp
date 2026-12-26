@@ -13,6 +13,7 @@
 #include <chrono>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 
 #include <errno.h>
@@ -109,15 +110,38 @@ void DebugShell::Stop() {
 // ---------------------------------------------------------------------------
 
 bool DebugShell::RequestedOnCmdline(const std::string& path) {
+  return ModeFromCmdline(path) == ShellMode::kNow;
+}
+
+ShellMode DebugShell::ModeFromCmdline(const std::string& path) {
+  constexpr std::string_view kKey = "aember.shell=";
   std::ifstream file{path};
   std::string token;
+  ShellMode mode = ShellMode::kKey;
   while (file >> token) {
-    if (token == "aember.shell=1" || token == "aember.shell=yes" ||
-        token == "aember.shell=true") {
-      return true;
+    if (!token.starts_with(kKey)) continue;
+    const std::string_view value = std::string_view{token}.substr(kKey.size());
+    if (value == "1" || value == "yes" || value == "true") {
+      mode = ShellMode::kNow;
+    } else if (value == "initramfs") {
+      mode = ShellMode::kInitramfs;
+    } else if (value == "0" || value == "no" || value == "off" ||
+               value == "false") {
+      mode = ShellMode::kOff;
     }
   }
-  return false;
+  return mode;
+}
+
+bool DebugShell::RunBlocking(const std::string& console) {
+  log_.warn("Debug shell (initramfs): boot continues when it exits");
+  const pid_t pid = SpawnShell(console);
+  if (pid <= 0) return false;
+  int status = 0;
+  while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  ShellOwnsConsole(false);
+  log_.info("Debug shell exited");
+  return true;
 }
 
 // ---------------------------------------------------------------------------

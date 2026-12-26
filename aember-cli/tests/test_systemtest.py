@@ -183,10 +183,13 @@ class FakeDeviceTest(unittest.TestCase):
 class ScenarioTest(unittest.TestCase):
     def test_registry_and_selection(self):
         self.assertEqual(
-            list(SCENARIOS)[:6],
+            list(SCENARIOS)[:9],
             [
                 "boot",
                 "debug-shell",
+                "initramfs-shell",
+                "emergency-shell",
+                "shell-off",
                 "service-restart",
                 "container-restart",
                 "poweroff",

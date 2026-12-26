@@ -78,6 +78,14 @@ void AemberInit::StartInitramfs() {
     }
   });
 
+  const auto shell_mode = DebugShell::ModeFromCmdline();
+  if (shell_mode == aember::utils::shell::ShellMode::kInitramfs) {
+    // Before the pivot: look at /dev, the root device, modules by hand.
+    Guarded(log_, "Initramfs shell", [this] {
+      DebugShell{}.RunBlocking(options_.console);
+    });
+  }
+
   log_.info("Initramfs detected, preparing to pivot to real root");
 
   // PerformPivot exec's switch_root on success and does not return.
@@ -114,8 +122,13 @@ void AemberInit::StartInitramfs() {
   Guarded(log_, "Signal init", [this] { std::ignore = InitSignals(); });
   StartReaperThread();
 
-  // Emergency shell: the real root is unusable, so open one right away.
-  StartDebugShell(/*shell_now=*/true);
+  // Emergency shell: the real root is unusable, so open one right away
+  // (not with aember.shell=off: production images have no shell).
+  if (shell_mode == aember::utils::shell::ShellMode::kOff) {
+    log_.error("No emergency shell: aember.shell=off");
+  } else {
+    StartDebugShell(/*shell_now=*/true);
+  }
 
   Guarded(log_, "Heartbeat", [this] {
     heartbeat_.emplace([this](const nlohmann::json& p) { OnHeartbeat(p); });
@@ -189,8 +202,14 @@ void AemberInit::StartRoot() {
   }
 
   // From here on 'd' on the console opens a shell at any time; boot does not
-  // wait for it. aember.shell=1 on the kernel command line opens one now.
-  StartDebugShell(DebugShell::RequestedOnCmdline());
+  // wait for it. aember.shell=1 on the kernel command line opens one now,
+  // aember.shell=off none at all.
+  if (const auto mode = DebugShell::ModeFromCmdline();
+      mode == aember::utils::shell::ShellMode::kOff) {
+    log_.info("Debug shell disabled (aember.shell=off)");
+  } else {
+    StartDebugShell(mode == aember::utils::shell::ShellMode::kNow);
+  }
 
   // Before the services: their state changes wake it (WakeStatus).
   Guarded(log_, "Status and heartbeat", [this] {
