@@ -23,6 +23,14 @@ class QemuProfileTest(unittest.TestCase):
                 self.assertTrue(append.endswith("aember.shell=1"))
                 self.assertIn("file=r.img," + profile.drive, cmd)
 
+    def test_x64_windows_have_an_absolute_pointer(self):
+        for arch in ("x64-poky-linux", "x64-poky-linux-musl"):
+            with self.subTest(arch=arch):
+                cmd = QEMU_PROFILES[arch].base_cmd("k", "i", "r")
+                self.assertIn("usb-tablet", cmd)
+                self.assertEqual(cmd[cmd.index("usb-tablet") - 1], "-device")
+                self.assertIn("qemu-xhci", cmd)
+
     def test_headless_has_no_display(self):
         from dataclasses import replace
 

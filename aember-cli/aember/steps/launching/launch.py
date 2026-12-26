@@ -96,6 +96,11 @@ def qmp_args(path: str | None) -> list[str]:
     return ["-qmp", f"unix:{path},server=on,wait=off"] if path else []
 
 
+# A USB tablet: an absolute pointer, so a click in the QEMU window lands
+# where the host's mouse is, without grabbing it (touch-screen apps such as
+# aember-clock; the x64 kernel has xhci, usbhid and evdev built in).
+POINTER_X64 = ("-device", "qemu-xhci", "-device", "usb-tablet")
+
 QEMU_PROFILES: dict[str, QemuProfile] = {
     "x64-poky-linux": QemuProfile(
         binary="qemu-system-x86_64",
@@ -104,7 +109,7 @@ QEMU_PROFILES: dict[str, QemuProfile] = {
         drive="if=ide,format=raw",
         console="console=ttyS0",
         root="root=/dev/sda1",
-        display=("-vga", "virtio", "-display", "gtk"),
+        display=("-vga", "virtio", *POINTER_X64, "-display", "gtk"),
     ),
     "x64-poky-linux-musl": QemuProfile(
         binary="qemu-system-x86_64",
@@ -113,7 +118,7 @@ QEMU_PROFILES: dict[str, QemuProfile] = {
         drive="if=ide,format=raw",
         console="console=ttyS0",
         root="root=/dev/sda1",
-        display=("-vga", "virtio", "-display", "gtk"),
+        display=("-vga", "virtio", *POINTER_X64, "-display", "gtk"),
     ),
     "aarch64-poky-linux": QemuProfile(
         binary="qemu-system-aarch64",
