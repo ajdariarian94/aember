@@ -23,8 +23,13 @@ class QemuProfileTest(unittest.TestCase):
                 self.assertTrue(append.endswith("aember.shell=1"))
                 self.assertIn("file=r.img," + profile.drive, cmd)
 
-    def test_x64_windows_have_an_absolute_pointer(self):
-        for arch in ("x64-poky-linux", "x64-poky-linux-musl"):
+    def test_x64_and_aarch64_windows_have_an_absolute_pointer(self):
+        for arch in (
+            "x64-poky-linux",
+            "x64-poky-linux-musl",
+            "aarch64-poky-linux",
+            "aarch64-poky-linux-musl",
+        ):
             with self.subTest(arch=arch):
                 cmd = QEMU_PROFILES[arch].base_cmd("k", "i", "r")
                 self.assertIn("usb-tablet", cmd)
