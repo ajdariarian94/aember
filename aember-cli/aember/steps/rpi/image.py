@@ -1,11 +1,13 @@
 """
-`aember rpi image`: a Raspberry Pi 4 SD card image from the packed aarch64
-system.
+`aember rpi image`: a Raspberry Pi SD card image (Pi 4 and Zero 2 W) from
+the packed aarch64 system.
 
     build/rpi/aember-rpi4-v<V>.img
-      p1  FAT32 (0x0c) AEMBERBOOT  start4.elf fixup4.dat LICENCE.broadcom
-                                   config.txt cmdline.txt kernel8.img
-                                   aember-initramfs.cpio.gz *.dtb
+      p1  FAT32 (0x0c) AEMBERBOOT  start4.elf fixup4.dat (Pi 4), bootcode.bin
+                                   start.elf fixup.dat (Zero 2 W),
+                                   LICENCE.broadcom config.txt cmdline.txt
+                                   kernel8.img aember-initramfs.cpio.gz *.dtb
+                                   overlays/*.dtbo
       p2  ext4 aember-root         the same tree as the QEMU rootfs image
 
 The image size is a power of two (QEMU's raspi machines require that for
@@ -43,6 +45,22 @@ def fetch_firmware(root: Path) -> Path:
         url = rpi.FIRMWARE_URL.format(tag=rpi.FIRMWARE_TAG, name=name)
         fetch_pinned(url, sha, dest, name)
     return dest
+
+
+def copy_overlays(src: Path, dest: Path, wanted: list[str]) -> None:
+    """The kernel asset's overlays into the boot partition's overlays/;
+    every overlay in @p wanted must be among them."""
+    have = sorted(src.glob("*.dtbo")) if src.is_dir() else []
+    missing = [o for o in wanted if not (src / f"{o}.dtbo").exists()]
+    if missing:
+        names = ", ".join(p.stem for p in have) or "none"
+        raise FileNotFoundError(
+            f"overlay(s) {', '.join(missing)} not in the kernel asset ({names})"
+        )
+    if have:
+        dest.mkdir(parents=True, exist_ok=True)
+        for f in have:
+            shutil.copy2(f, dest)
 
 
 def image_path(root: Path) -> Path:
@@ -84,10 +102,14 @@ class RpiImageStep(Step):
             shutil.copy2(f, boot)
         shutil.copy2(package_dir / "kernel", boot / "kernel8.img")
         shutil.copy2(package_dir / "aember-initramfs.cpio.gz", boot)
-        for dtb in (rpi.DTB_PI4, rpi.DTB_PI3):
+        for dtb in (rpi.DTB_PI4, rpi.DTB_ZERO2W, rpi.DTB_PI3):
             if (dtb_dir / dtb).exists():
                 shutil.copy2(dtb_dir / dtb, boot)
-        (boot / "config.txt").write_text(rpi.CONFIG_TXT.format(dtb=rpi.DTB_PI4))
+            elif dtb == rpi.DTB_ZERO2W:
+                log.warning("%s: no Zero 2 W device tree (kernel asset < v0.1.18)", dtb)
+        overlays = list(ctx.data.get("overlays") or [])
+        copy_overlays(dtb_dir / "overlays", boot / "overlays", overlays)
+        (boot / "config.txt").write_text(rpi.config_txt(overlays))
         (boot / "cmdline.txt").write_text(rpi.CMDLINE_TXT)
         write_boot_notices(root, boot)
 

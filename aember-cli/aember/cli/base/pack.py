@@ -24,12 +24,19 @@ def pack(
         "--with-tests/--no-tests",
         help="Enable unit tests",
     ),
+    board: str = typer.Option(
+        None,
+        "--board",
+        help="Board profile: resources/boards/<board>/rootfs over the "
+        "architecture's (e.g. its own modules.json)",
+    ),
 ):
     ctx = Context(
         architecture=architecture.value,
         build_type=build_type.value,
         build_tests=build_tests,
     )
+    ctx.data["board"] = board
 
     Pipeline(
         [

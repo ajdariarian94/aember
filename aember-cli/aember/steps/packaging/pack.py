@@ -107,6 +107,27 @@ KERNEL_IMAGE_NAMES: dict[str, str] = {
 }
 
 
+def stage_board(root: Path, architecture: str, board: str, dest: Path) -> Path:
+    """resources/<arch>/rootfs with resources/boards/<board>/rootfs copied
+    over it (a board's file replaces the architecture's), in @p dest."""
+    board_rootfs = root / "resources" / "boards" / board / "rootfs"
+    if not board_rootfs.is_dir():
+        known = sorted(
+            p.name for p in (root / "resources" / "boards").glob("*") if p.is_dir()
+        )
+        raise FileNotFoundError(
+            f"no board profile {board_rootfs} (boards: {', '.join(known) or 'none'})"
+        )
+    if dest.exists():
+        shutil.rmtree(dest)
+    arch_rootfs = root / "resources" / architecture / "rootfs"
+    if arch_rootfs.is_dir():
+        shutil.copytree(arch_rootfs, dest, symlinks=True)
+    shutil.copytree(board_rootfs, dest, symlinks=True, dirs_exist_ok=True)
+    log.info("Board profile %s over %s", board, architecture)
+    return dest
+
+
 class PackStep(Step):
 
     # ---- Derived paths -------------------------------------------------
@@ -115,7 +136,11 @@ class PackStep(Step):
         return ctx.root / "build" / "package" / ctx.architecture / ctx.build_type
 
     def overlay_dir(self, ctx: Context) -> Path:
-        return ctx.root / "resources" / ctx.architecture / "rootfs"
+        """The architecture's rootfs overlay, or with a board profile the
+        merged copy stage_board() made."""
+        return ctx.data.get("board_overlay") or (
+            ctx.root / "resources" / ctx.architecture / "rootfs"
+        )
 
     def modules_json_path(self, ctx: Context) -> Path:
         return ctx.root / "resources" / ctx.architecture / "modules.json"
@@ -306,6 +331,13 @@ class PackStep(Step):
         initramfs_root = package_dir / "initramfs_root"
 
         self.prepare_dirs(package_dir, initramfs_root)
+        if ctx.data.get("board"):
+            ctx.data["board_overlay"] = stage_board(
+                ctx.root,
+                ctx.architecture,
+                ctx.data["board"],
+                package_dir / "board_overlay",
+            )
 
         # Only the containers containers.json lists (also for the Pi/USB
         # images and the AppImage, which use this tree). First, so a missing
@@ -374,12 +406,12 @@ class PackStep(Step):
         )
 
         log.info("Copying kernel modules")
-        self.modules_json_path(ctx)
         copy_kernel_modules(
             architecture=ctx.architecture,
             root=ctx.root,
             rootfs_root=initramfs_root,
             build_type=ctx.build_type,
+            modules_json=self.overlay_dir(ctx) / "etc" / "aember" / "modules.json",
         )
 
         # Third-party notices of what this image contains (rootfs only):

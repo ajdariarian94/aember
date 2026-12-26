@@ -16,12 +16,13 @@ def _modules_json_path(root: Path, architecture: str) -> Path:
     )
 
 
-def _load_modules(root: Path, architecture: str) -> list[str]:
+def _load_modules(root: Path, architecture: str, path: Path | None = None) -> list[str]:
     """
-    Load module list from resources/<architecture>/rootfs/etc/aember/modules.json.
+    Load module list from @p path, by default
+    resources/<architecture>/rootfs/etc/aember/modules.json.
     Falls back to empty list if file not found.
     """
-    path = _modules_json_path(root, architecture)
+    path = path or _modules_json_path(root, architecture)
     if not path.exists():
         log.warning("modules.json not found at %s — no modules will be packed", path)
         return []
@@ -155,6 +156,7 @@ def copy_kernel_modules(
     rootfs_root: Path,
     build_type: str,
     extra_modules: list[str] | None = None,
+    modules_json: Path | None = None,
 ) -> None:
     """
     Copy kernel modules into the rootfs at /lib/modules/<kernel_version>/.
@@ -169,6 +171,7 @@ def copy_kernel_modules(
     @param rootfs_root    Root of the target rootfs being assembled.
     @param build_type     "Debug" or "Release".
     @param extra_modules  Optional additional modules to pack on top of modules.json.
+    @param modules_json   Another modules.json (a board profile's merged overlay).
     """
     modules_lib_root = kernel_dir(root, architecture) / "lib"
 
@@ -187,7 +190,7 @@ def copy_kernel_modules(
     # ---------------------------------------------------------------------------
     # Load module list from modules.json — single source of truth
     # ---------------------------------------------------------------------------
-    module_names = _load_modules(root, architecture)
+    module_names = _load_modules(root, architecture, modules_json)
 
     if extra_modules:
         module_names.extend(m for m in extra_modules if m not in module_names)
