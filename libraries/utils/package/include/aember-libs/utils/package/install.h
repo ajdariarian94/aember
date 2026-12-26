@@ -85,6 +85,11 @@ struct InstallOptions {
   /// containerd's parser): an error stops the install.
   std::function<std::expected<void, std::string>(const nlohmann::json&)>
       check_config;
+  /// Checks the package's lxc.container.conf (its text; whether the package
+  /// is signed) the same way, before it replaces anything.
+  std::function<std::expected<void, std::string>(std::string_view lxc_conf,
+                                                 bool is_signed)>
+      check_lxc;
 };
 
 struct InstallResult {

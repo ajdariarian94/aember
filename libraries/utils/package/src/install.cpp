@@ -339,6 +339,15 @@ std::expected<InstallResult, std::string> Install(
       return fail("config.json: " + ok.error());
     }
   }
+  if (options.check_lxc) {
+    const auto lxc_text =
+        ReadText(tmp + "/" + std::string{kLxcFile}, kMaxTextSize);
+    if (auto ok = options.check_lxc(lxc_text.value_or(""),
+                                    result.signed_by.has_value());
+        !ok) {
+      return fail(std::string{kLxcFile} + ": " + ok.error());
+    }
+  }
 
   nlohmann::json installed{
       {"name", name}, {"digest", result.digest}, {"signed_by", nullptr}};

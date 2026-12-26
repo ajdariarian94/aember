@@ -22,6 +22,8 @@
 #include <aember-services/containerd/lxc-api.h>
 #include <aember-services/containerd/start-graph.h>
 
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -104,6 +106,24 @@ utils::package::InstallOptions MakeInstallOptions(
           -> std::expected<void, std::string> {
         auto parsed = ParseContainerConfig(config, root);
         if (!parsed) return std::unexpected(parsed.error());
+        return {};
+      },
+      // Keys that reach the host (hooks run as root there, includes read
+      // host files) only from a signed package, which is trusted by its
+      // signature; the image's own containers come with the (signed) OS.
+      .check_lxc = [](std::string_view lxc_conf,
+                      bool is_signed) -> std::expected<void, std::string> {
+        const auto keys = HostReachingKeys(lxc_conf);
+        if (keys.empty()) return {};
+        if (!is_signed) {
+          return std::unexpected(fmt::format(
+              "{} would run on the host; unsigned packages may not use it "
+              "(use \"host_dirs\" in config.json)",
+              fmt::join(keys, ", ")));
+        }
+        aember::utils::logging::Logger{"containerd"}.warn(
+            "package uses {} (signed); deprecated: use \"host_dirs\"",
+            fmt::join(keys, ", "));
         return {};
       }};
   for (const auto& error : errors) log.error("key {}", error);

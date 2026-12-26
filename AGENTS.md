@@ -151,8 +151,8 @@ image at all. A crash in them never takes PID 1 down.
   - `"host_dirs"`: host directories the bind mounts need, created (with
     their `"mode"`) before each start; only under `/run/`, `/var/lib/`.
     `HostReachingKeys()`: `lxc.hook.*` and `lxc.include` in a package's
-    `lxc.container.conf` refuse the start of an unsigned package and log
-    a warning for a signed one (`package.json`'s `signed_by`).
+    `lxc.container.conf` make the install (`InstallOptions::check_lxc`)
+    refuse an unsigned package and warn about a signed one.
   - **Restarts:** `"restart_policy"` `no` (default) / `on-failure` /
     `always`, `"max_restart_attempts"` (0 = no limit; reset after 60 s of
     running), `"restart_delay"` (s). `ContainerManager::NextRestart`

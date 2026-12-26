@@ -8,14 +8,11 @@
  * @copyright Copyright (c) 2025, Aember, All rights reserved.
  */
 
-#include <aember-libs/utils/package/install.h>
 #include <aember-services/containerd/container-manager.h>
-#include <aember-services/containerd/container-parser.h>
 #include <aember-services/containerd/init-wrapper.h>
 #include <aember-services/containerd/lxc-api.h>
 
 #include <fmt/format.h>
-#include <fmt/ranges.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -23,7 +20,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <ranges>
 #include <sstream>
 #include <string>
@@ -509,31 +505,6 @@ bool ContainerManager::Create(ContainerEntry& e) {
   if (e.config.config_path.empty()) {
     log_.error("No config_path specified for container '{}'", e.config.name);
     return false;
-  }
-
-  // Keys that reach the host (hooks run as root there, includes read host
-  // files): refused for an unsigned package; a signed one is trusted by its
-  // signature, for now (the containers used hooks to create host_dirs).
-  {
-    std::ifstream in{e.config.config_path};
-    const std::string text{std::istreambuf_iterator<char>{in}, {}};
-    if (const auto keys = HostReachingKeys(text); !keys.empty()) {
-      const auto dir =
-          std::filesystem::path{e.config.config_path}.parent_path().string();
-      const auto installed = utils::package::ReadInstalled(dir);
-      if (!installed || !installed->signed_by) {
-        log_.error(
-            "'{}': unsigned package uses {} (runs on the host); not "
-            "started — use \"host_dirs\" in config.json",
-            e.config.name,
-            fmt::join(keys, ", "));
-        return false;
-      }
-      log_.warn("'{}' uses {} (signed by {}); deprecated: use \"host_dirs\"",
-                e.config.name,
-                fmt::join(keys, ", "),
-                *installed->signed_by);
-    }
   }
 
   // Load LXC config

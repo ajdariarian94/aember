@@ -70,9 +70,11 @@ need: containerd creates them before each start, with `mode` (an octal
 string) if given. Only plain paths under `/run/` or `/var/lib/`.
 
 **lxc.container.conf** may not reach the host: `lxc.hook.*` (commands run
-on the host, as root) and `lxc.include` stop an unsigned package from
-starting; a signed one only logs a warning for now (the container
-repositories used `lxc.hook.pre-start` to create what `host_dirs` creates).
+on the host, as root) and `lxc.include` make containerd refuse to install an
+unsigned package (it is kept aside as `<name>.aember.rejected`); a signed
+one installs with a warning for now (the container repositories used
+`lxc.hook.pre-start` to create what `host_dirs` creates). The containers an
+image ships come installed with the signed system image.
 
 `name` must be the package's file name without `.aember`:
 `[a-z0-9][a-z0-9._-]*`, at most 64 characters, not ending in `.prev` or

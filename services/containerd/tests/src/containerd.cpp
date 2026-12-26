@@ -146,12 +146,13 @@ TEST_F(ContainerdDaemonTest, NotInstalledOrSkippedIsReportedTheRestGoesOn) {
 namespace pkg = aember::utils::package;
 
 void WritePackage(const fs::path& path, const std::string& name,
-                  const std::optional<pkg::KeyPair>& key) {
+                  const std::optional<pkg::KeyPair>& key,
+                  const std::string& lxc_extra = "") {
   fs::create_directories(path.parent_path());
   const auto bytes = pkg::Seal(
       *pkg::Compress(pkg::MakeTar(
           nlohmann::json{{"name", name}, {"command", {"/app"}}}.dump(),
-          "lxc.uts.name = " + name + "\n",
+          "lxc.uts.name = " + name + "\n" + lxc_extra,
           "IMAGE")),
       key);
   std::ofstream{path, std::ios::binary}.write(
@@ -193,6 +194,38 @@ TEST_F(ContainerdDaemonTest, UnsignedPackagesOnlyWhenTheBoardAllowsThem) {
   EXPECT_EQ(ctrd.Stop(SIGTERM, 15s), std::optional<int>{0});
   EXPECT_TRUE(fs::exists(dir_ / "lib" / "dev" / "package.json")) << Log();
   EXPECT_NE(Log().find("installed dev (unsigned"), std::string::npos) << Log();
+}
+
+// lxc.hook.* runs on the host as root: only a signed package may use it.
+TEST_F(ContainerdDaemonTest, HostHooksOnlyFromSignedPackages) {
+  std::array<std::uint8_t, 32> seed{};
+  seed.fill(4);
+  const auto key = pkg::KeyPairFromSeed(seed);
+  fs::create_directories(dir_ / "keys");
+  std::ofstream{dir_ / "keys" / "board.pub"}
+      << pkg::PublicKeyText(key.public_key);
+  const auto inbox = dir_ / "lib" / "packages";
+  const std::string hook = "lxc.hook.pre-start = /bin/sh -c 'touch /pwned'\n";
+  WritePackage(inbox / "hooked.aember", "hooked", std::nullopt, hook);
+  WritePackage(inbox / "included.aember",
+               "included",
+               std::nullopt,
+               "lxc.include = /etc/shadow\n");
+  WritePackage(inbox / "signed.aember", "signed", key, hook);
+  Config({{"allow_unsigned", true}, {"containers", nlohmann::json::array()}});
+
+  auto ctrd = Run();
+  ASSERT_TRUE(ctrd.Expect("ready", 10s)) << Log();
+  EXPECT_EQ(ctrd.Stop(SIGTERM, 15s), std::optional<int>{0});
+  EXPECT_FALSE(fs::exists(dir_ / "lib" / "hooked")) << Log();
+  EXPECT_TRUE(fs::exists(inbox / "hooked.aember.rejected"));
+  EXPECT_FALSE(fs::exists(dir_ / "lib" / "included")) << Log();
+  EXPECT_NE(Log().find("lxc.hook.pre-start would run on the host"),
+            std::string::npos)
+      << Log();
+  EXPECT_TRUE(fs::exists(dir_ / "lib" / "signed" / "package.json")) << Log();
+  EXPECT_NE(Log().find("deprecated: use \"host_dirs\""), std::string::npos)
+      << Log();
 }
 
 /// One request on containerd's control socket; the answer.
