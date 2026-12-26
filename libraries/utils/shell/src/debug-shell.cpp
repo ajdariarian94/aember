@@ -18,6 +18,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/kd.h>
 #include <poll.h>
 #include <signal.h>
 #include <string.h>
@@ -203,6 +204,7 @@ void DebugShell::Listen(std::stop_token st, const std::string& console,
 }
 
 pid_t DebugShell::SpawnShell(const std::string& console) {
+  console_ = console;
   // PID 1's log lines would interleave with the shell; the file log keeps
   // everything.
   ShellOwnsConsole(true);
@@ -258,6 +260,22 @@ void DebugShell::WaitForShell(std::stop_token st, pid_t pid) {
 
 void DebugShell::ShellOwnsConsole(bool owns) {
   aember::utils::logging::set_console_logging(!owns);
+  if (owns || restore_graphics_) {
+    // Not a virtual console (serial, pty): KDGETMODE fails, nothing to do.
+    const int fd = ::open(console_.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (fd >= 0) {
+      int mode = KD_TEXT;
+      if (owns && ::ioctl(fd, KDGETMODE, &mode) == 0 && mode == KD_GRAPHICS &&
+          ::ioctl(fd, KDSETMODE, KD_TEXT) == 0) {
+        restore_graphics_ = true;
+        log_.info("Console switched to text mode for the shell");
+      } else if (!owns) {
+        ::ioctl(fd, KDSETMODE, KD_GRAPHICS);
+        restore_graphics_ = false;
+      }
+      ::close(fd);
+    }
+  }
   if (!on_console_) return;
   try {
     on_console_(owns);
