@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -30,8 +31,11 @@
 #include <arpa/inet.h>
 #include <linux/if_ether.h>
 #include <linux/if_packet.h>
+#include <net/if.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sched.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -485,6 +489,9 @@ std::vector<std::uint8_t> UdpPayloadToPort(std::span<const std::uint8_t> f,
 
 /// A raw-frame DHCP server on the "srv" end of a veth pair. @p answer gets
 /// the request type and returns the reply type (or nullopt: stay silent).
+/// It also answers ARP for 10.0.2.2 (not an address of this namespace, so
+/// a unicast renew really goes over the veth) and records each request's
+/// destination address.
 class FakeDhcpServer {
  public:
   using Policy =
@@ -506,11 +513,21 @@ class FakeDhcpServer {
     bcast_ = ll;
     bcast_.sll_halen = 6;
     std::memset(bcast_.sll_addr, 0xFF, 6);
+    arp_fd_ = ::socket(AF_PACKET, SOCK_DGRAM | SOCK_CLOEXEC, htons(ETH_P_ARP));
+    sockaddr_ll arp = ll;
+    arp.sll_protocol = htons(ETH_P_ARP);
+    ok_ = ok_ && arp_fd_ >= 0 &&
+          ::bind(arp_fd_, reinterpret_cast<sockaddr*>(&arp), sizeof(arp)) == 0;
+    ifreq ifr{};
+    std::strncpy(ifr.ifr_name, "aembersrv1", IFNAMSIZ - 1);
+    ok_ = ok_ && ::ioctl(fd_, SIOCGIFHWADDR, &ifr) == 0;
+    std::memcpy(mac_.data(), ifr.ifr_hwaddr.sa_data, 6);
     thread_ = std::jthread{[this](std::stop_token st) { Loop(st); }};
   }
   ~FakeDhcpServer() {
     thread_ = {};
     if (fd_ >= 0) ::close(fd_);
+    if (arp_fd_ >= 0) ::close(arp_fd_);
     netlink::DeleteLink("aembercli1");
   }
   [[nodiscard]] bool ok() const { return ok_; }
@@ -518,20 +535,57 @@ class FakeDhcpServer {
   std::atomic<std::uint32_t> last_ciaddr{0};
   std::atomic<bool> last_had_requested_ip{false};
   std::atomic<int> requests{0};
+  /// Destination address of the last REQUEST's IP header.
+  std::atomic<std::uint32_t> last_dst{0};
 
  private:
+  /// Who-has 10.0.2.2 → is-at our MAC.
+  void AnswerArp() {
+    std::array<std::uint8_t, 64> a{};
+    sockaddr_ll from{};
+    socklen_t len = sizeof(from);
+    const ssize_t n = ::recvfrom(arp_fd_,
+                                 a.data(),
+                                 a.size(),
+                                 0,
+                                 reinterpret_cast<sockaddr*>(&from),
+                                 &len);
+    const auto server = Ip("10.0.2.2");
+    if (n < 28 || a[7] != 1 || std::memcmp(&a[24], &server, 4) != 0) return;
+    std::array<std::uint8_t, 28> r{};
+    std::memcpy(r.data(), a.data(), 6);  // htype, ptype, hlen, plen
+    r[7] = 2;                            // reply
+    std::memcpy(&r[8], mac_.data(), 6);
+    std::memcpy(&r[14], &server, 4);
+    std::memcpy(&r[18], &a[8], 10);  // their MAC and address
+    sockaddr_ll to = from;
+    to.sll_halen = 6;
+    std::memcpy(to.sll_addr, &a[8], 6);
+    ::sendto(arp_fd_,
+             r.data(),
+             r.size(),
+             0,
+             reinterpret_cast<sockaddr*>(&to),
+             sizeof(to));
+  }
+
   void Loop(std::stop_token st) {
     std::array<std::uint8_t, 2048> buf{};
-    timeval tv{0, 100'000};
-    ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     while (!st.stop_requested()) {
-      const ssize_t n = ::recv(fd_, buf.data(), buf.size(), 0);
+      std::array<pollfd, 2> p{{{fd_, POLLIN, 0}, {arp_fd_, POLLIN, 0}}};
+      if (::poll(p.data(), p.size(), 100) <= 0) continue;
+      if (p[1].revents & POLLIN) AnswerArp();
+      if (!(p[0].revents & POLLIN)) continue;
+      const ssize_t n = ::recv(fd_, buf.data(), buf.size(), MSG_DONTWAIT);
       if (n <= 0) continue;
       auto req =
           UdpPayloadToPort({buf.data(), static_cast<std::size_t>(n)}, 67);
       if (req.size() < 240) continue;
       const auto type = Option(req, 53);
       if (type.empty()) continue;
+      std::uint32_t dst = 0;
+      std::memcpy(&dst, &buf[16], 4);
+      last_dst = dst;
       ++requests;
       std::uint32_t ci = 0;
       std::memcpy(&ci, &req[12], 4);
@@ -559,6 +613,8 @@ class FakeDhcpServer {
   Policy answer_;
   std::uint32_t lease_seconds_;
   int fd_ = -1;
+  int arp_fd_ = -1;
+  dhcp::Mac mac_{};
   bool ok_ = false;
   sockaddr_ll bcast_{};
   std::jthread thread_;
@@ -590,6 +646,27 @@ TEST(DhcpClientTest, RebindAgainstFakeServerAsRoot) {
   EXPECT_EQ(lease->lease_seconds, 3600u);  // the server's new lease
   in_addr ci{server.last_ciaddr.load()};
   EXPECT_EQ(Str(ci), "10.0.2.15");  // ciaddr carries the bound address
+  EXPECT_FALSE(server.last_had_requested_ip.load());
+}
+
+// Renewing (T1): a unicast REQUEST to the server that gave the lease. The
+// server's address is only reachable over the veth (the fake answers ARP).
+TEST(DhcpClientTest, UnicastRenewAgainstFakeServerAsRoot) {
+  AEMBER_REQUIRE_PRIVATE_NET();
+  FakeDhcpServer server{[](std::uint8_t) { return dhcp::MessageType::kAck; }};
+  ASSERT_TRUE(server.ok());
+  ASSERT_EQ(netlink::AddAddress(
+                netlink::InterfaceIndex("aembercli1"), Ip("10.0.2.15"), 20),
+            0);
+  dhcp::DhcpClient client{"aembercli1"};
+  const auto lease = client.Renew(BoundLease(), /*broadcast=*/false, 5s);
+  ASSERT_TRUE(lease.has_value())
+      << lease.error().message << " (requests " << server.requests << ")";
+  EXPECT_EQ(lease->lease_seconds, 3600u);
+  in_addr dst{server.last_dst.load()};
+  EXPECT_EQ(Str(dst), "10.0.2.2");  // unicast, not 255.255.255.255
+  in_addr ci{server.last_ciaddr.load()};
+  EXPECT_EQ(Str(ci), "10.0.2.15");
   EXPECT_FALSE(server.last_had_requested_ip.load());
 }
 
