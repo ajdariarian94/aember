@@ -376,6 +376,7 @@ def boot(system: System) -> None:
         status = vm.status()
         if "timestamp" not in status:
             raise vm.fail(f"no heartbeat timestamp in the status: {status}")
+        _check_past_bugs(system, vm)
         timeline = boot_timeline(status)
         if len(timeline) != len(states):
             raise vm.fail(f"entries without since_ms in the status: {status}")
@@ -395,6 +396,33 @@ def boot(system: System) -> None:
             )
             + "\n"
         )
+
+
+def _check_past_bugs(system: System, vm: Vm) -> None:
+    """Regression checks for bugs that were fixed once, on a booted system."""
+    # PID 1 brings loopback up (fad6cf7): IFF_UP is bit 0 of the flags.
+    if not int(vm.sh("cat /sys/class/net/lo/flags"), 16) & 1:
+        raise vm.fail("loopback is down")
+    for container in system.containers():
+        config = system.container_config(container["name"])
+        if not config.get("command"):
+            continue
+        pids = vm.pids(_container_app(config))
+        if not pids:
+            continue
+        pid = pids[0]
+        # containerd's pthread_atfork: a container's init starts with no
+        # signals blocked (else TERM/INT/HUP/CHLD never reach it).
+        blocked = vm.sh(f"grep SigBlk /proc/{pid}/status").split()[-1]
+        if int(blocked, 16):
+            raise vm.fail(f"{container['name']}: init blocks signals ({blocked})")
+        # A container's output never reaches the real console. Inside the
+        # container /dev/console is LXC's pty, so compare device numbers:
+        # majors 4 (tty, ttyS) and 5 (console) are the real terminals.
+        for fd in (1, 2):
+            major = vm.sh(f"stat -L -c %t /proc/{pid}/fd/{fd} 2>/dev/null || true")
+            if major in ("4", "5"):
+                raise vm.fail(f"{container['name']}: fd {fd} is a real terminal")
 
 
 @scenario(
