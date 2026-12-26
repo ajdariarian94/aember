@@ -34,6 +34,8 @@ COMPONENTS_JSON = LICENSING_DIR / "components.json"
 TEXTS_DIR = LICENSING_DIR / "texts"
 SOURCE_OFFER = LICENSING_DIR / "SOURCE-OFFER.md"
 NOTICES_PATH = Path("usr") / "share" / "licenses" / "aember" / "NOTICES.gz"
+# On a boot partition (FAT: readable on any computer), uncompressed.
+BOOT_NOTICES = "NOTICES.txt"
 
 
 @dataclass
@@ -130,7 +132,7 @@ def render(root: Path, components: list[Component], vcpkg_share: Path | None) ->
             f"\n* {c.name} {c.version}\n"
             f"  Licence: {c.license}\n"
             f"  Where: {c.where}; {c.linking}\n"
-            f"  Source: {c.url}\n"
+            f"  Source: {c.url}\n" + (f"  Note: {c.note}\n" if c.note else "")
         )
     copyrights: list[str] = []
     if vcpkg_share is not None:
@@ -171,4 +173,14 @@ def write_notices(
         out.stat().st_size,
         NOTICES_PATH,
     )
+    return out
+
+
+def write_boot_notices(root: Path, boot: Path) -> Path:
+    """NOTICES.txt on a boot partition (the tree @p boot): the components
+    found there (firmware, boot manager, the kernel)."""
+    components = present(load_components(root), [boot], set())
+    out = boot / BOOT_NOTICES
+    out.write_text(render(root, components, None))
+    log.info("Boot partition notices: %d components (%s)", len(components), out.name)
     return out
