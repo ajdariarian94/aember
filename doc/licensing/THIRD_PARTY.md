@@ -76,6 +76,11 @@ customer that wants no GPL in the Wi-Fi stack gets OpenSSL 3 (Apache-2.0,
 | Raspberry Pi GPU firmware `start4.elf`, `fixup4.dat` (raspberrypi/firmware 1.20260915) | Broadcom's `LICENCE.broadcom` (redistribution allowed, only for use with Raspberry Pi devices, unmodified) | the licence file goes on the boot partition (it is downloaded with them) |
 | systemd-boot 255.4 (`aember usb image`) | LGPL-2.1-or-later | source offer (Ubuntu's source package) |
 
+Each boot partition also gets a `NOTICES.txt` (uncompressed, readable on
+any computer) listing what is on it: the firmware or systemd-boot and the
+kernel, with the source offer and the licence texts
+(`write_boot_notices()`, components with `detect` globs for those files).
+
 ## Outside the device
 
 - **aember-fleet server** (Docker image, `server/`): Python 3.12 (PSF-2.0) on

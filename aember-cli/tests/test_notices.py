@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from aember.steps.packaging.notices import (
+    write_boot_notices,
     COMPONENTS_JSON,
     NOTICES_PATH,
     TEXTS_DIR,
@@ -109,6 +110,19 @@ class PresenceTest(unittest.TestCase):
     def test_an_empty_image_has_only_the_always_present(self):
         found = ids(present(self.components, [self.tmp / "none"], set()))
         self.assertEqual(found, {"linux"})
+
+    def test_boot_partitions_list_their_firmware_and_boot_manager(self):
+        pi = self.tree("pi", "start4.elf", "LICENCE.broadcom", "kernel8.img")
+        text = write_boot_notices(REPO, pi).read_text()
+        self.assertIn("Raspberry Pi boot firmware", text)
+        self.assertIn("LICENCE.broadcom", text)
+        self.assertIn("Linux kernel", text)
+        self.assertNotIn("systemd-boot", text)
+        esp = self.tree("esp", "EFI/BOOT/BOOTX64.EFI", "aember/vmlinuz")
+        text = write_boot_notices(REPO, esp).read_text()
+        self.assertIn("systemd-boot", text)
+        self.assertIn("=== LGPL-2.1-or-later ===", text)
+        self.assertNotIn("Raspberry Pi boot firmware", text)
 
     def test_files_in_any_tree(self):
         trees = [

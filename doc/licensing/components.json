@@ -755,6 +755,38 @@
     "MIT"
    ],
    "obligation": "keep the notice (NOTICES)"
+  },
+  {
+   "id": "rpi-firmware",
+   "name": "Raspberry Pi boot firmware (bootcode.bin, start*.elf, fixup*.dat)",
+   "version": "pinned in aember-cli/aember/config/rpi.py",
+   "license": "LicenseRef-Broadcom-RPi-firmware",
+   "where": "Raspberry Pi image, boot partition",
+   "detect": [
+    "start4.elf",
+    "start.elf"
+   ],
+   "url": "https://github.com/raspberrypi/firmware",
+   "linking": "separate program (the GPU's boot loader)",
+   "texts": [],
+   "note": "its licence is LICENCE.broadcom on the same partition",
+   "obligation": "redistribution allowed with LICENCE.broadcom alongside, unmodified, only for Raspberry Pi hardware"
+  },
+  {
+   "id": "systemd-boot",
+   "name": "systemd-boot (EFI boot manager)",
+   "version": "255.4-1ubuntu8",
+   "license": "LGPL-2.1-or-later",
+   "where": "USB image, EFI system partition",
+   "detect": [
+    "EFI/BOOT/BOOTX64.EFI"
+   ],
+   "url": "http://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_255.4-1ubuntu8.debian.tar.xz (+ systemd_255.4.orig.tar.gz)",
+   "linking": "separate program (UEFI application)",
+   "texts": [
+    "LGPL-2.1-or-later"
+   ],
+   "obligation": "source offer (LGPL): the exact source of the binary we ship (Ubuntu's source package), for 3 years"
   }
  ]
 }

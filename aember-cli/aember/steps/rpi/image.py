@@ -28,6 +28,7 @@ from aember.steps.packaging.rootfs import (
     run_guestfish,
     tar_in_commands,
 )
+from aember.steps.packaging.notices import write_boot_notices
 from aember.steps.packaging.system import var_lib_tree
 from aember.steps.releasing.get_version_from_cmake import get_version_from_cmake
 from aember.utils.download import fetch_pinned
@@ -88,6 +89,7 @@ class RpiImageStep(Step):
                 shutil.copy2(dtb_dir / dtb, boot)
         (boot / "config.txt").write_text(rpi.CONFIG_TXT.format(dtb=rpi.DTB_PI4))
         (boot / "cmdline.txt").write_text(rpi.CMDLINE_TXT)
+        write_boot_notices(root, boot)
 
         boot_mb = rpi.BOOT_SECTORS // 2048
         if _tree_size(boot) > (boot_mb - 16) * 1024 * 1024:
