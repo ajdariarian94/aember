@@ -282,7 +282,6 @@ void AemberInit::Stop() {
   // Destroy in reverse construction order.
   service_manager_.reset();
   dependency_resolver_.reset();
-  process_manager_.reset();
   mount_manager_.reset();
 
   // A requested reboot/poweroff/halt: turn the watchdog off so it can't
@@ -357,9 +356,6 @@ void AemberInit::SetUpStatusFile() {
 }
 
 AemberInit::Result<> AemberInit::InitServiceStack() {
-  process_manager_ =
-      std::make_unique<aember::process_manager::ProcessManager>();
-
   dependency_resolver_ =
       std::make_unique<aember::service_manager::DependencyResolver>(
           [this](const std::string& name) {
@@ -368,14 +364,7 @@ AemberInit::Result<> AemberInit::InitServiceStack() {
           });
 
   service_manager_ = std::make_unique<aember::service_manager::ServiceManager>(
-      *process_manager_, *dependency_resolver_, child_supervisor_);
-
-  // Wire restart callback — ProcessManager calls this after restart delay
-  // which triggers ServiceManager to re-launch the process.
-  process_manager_->SetRestartCallback([this](const std::string& name) {
-    log_.info("Restarting process '{}'", name);
-    service_manager_->Start(name);
-  });
+      *dependency_resolver_, child_supervisor_);
 
   service_manager_->SetStateChangeCallback([this](const std::string& name,
                                                   ProcessState old_state,
@@ -385,7 +374,7 @@ AemberInit::Result<> AemberInit::InitServiceStack() {
 
   // Daemons started with `ipc` hand their channel to the hub, which turns
   // their messages into readiness and status.
-  process_manager_->SetChannelCallback(
+  service_manager_->SetChannelCallback(
       [this](const std::string& name, aember::utils::ipc::Channel channel) {
         hub_.Add(name, std::move(channel));
       });
@@ -454,7 +443,7 @@ AemberInit::Result<> AemberInit::InitSignals() {
 AemberInit::Result<> AemberInit::LoadAndRegisterProcesses(
     std::string_view path) {
   auto configs =
-      process_manager_->LoadProcesses(std::string{path}, options_.services_dir);
+      service_manager_->Load(std::string{path}, options_.services_dir);
   log_.info("Loaded {} process config(s) from {}", configs.size(), path);
 
   // A plain loop: AddProcess has a side effect, so it must run exactly once
@@ -462,12 +451,8 @@ AemberInit::Result<> AemberInit::LoadAndRegisterProcesses(
   // ranges::to may evaluate twice; the second call failed as a duplicate
   // and dropped every entry but the first.)
   for (const auto& cfg : configs) {
-    if (!process_manager_->AddProcess(cfg)) {
+    if (!service_manager_->Add(cfg)) {
       log_.error("Failed to register process '{}'", cfg.name);
-      continue;
-    }
-    if (!service_manager_->AddProcess(cfg.name)) {
-      log_.error("Failed to add process '{}' to service manager", cfg.name);
       continue;
     }
     log_.info("Registered process '{}'", cfg.name);

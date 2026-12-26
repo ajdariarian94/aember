@@ -18,7 +18,7 @@
 namespace aember::utils::process {
 
 /**
- * Describes everything ProcessManager needs to spawn and supervise a
+ * Describes everything ServiceManager needs to spawn and supervise a
  * native process. No LXC or container fields belong here.
  */
 struct ProcessConfig {
@@ -54,7 +54,7 @@ struct ProcessConfig {
   // Supervision
   // ---------------------------------------------------------------------------
 
-  /// Whether ProcessManager should restart this process on unexpected exit.
+  /// Whether ServiceManager should restart this process on unexpected exit.
   bool restart_on_failure{true};
 
   /// Services that must be running before this process is started.

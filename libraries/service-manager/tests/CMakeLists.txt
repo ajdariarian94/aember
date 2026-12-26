@@ -9,6 +9,13 @@ find_package(
 add_executable(
   service-manager-unittest
   src/service-manager.cpp
+  src/supervision.cpp
+  src/restart-properties.cpp
+)
+
+target_include_directories(
+  service-manager-unittest
+  PRIVATE ${AEMBER_TEST_SUPPORT_DIR}
 )
 
 target_link_libraries(

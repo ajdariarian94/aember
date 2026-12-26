@@ -151,7 +151,7 @@ std::vector<ChildSupervisor::Exit> ChildSupervisor::ReapZombies(
     exits.push_back(std::move(exit));
   }
 
-  // A tracked child someone else collected (ProcessManager::Stop waits for
+  // A tracked child someone else collected (ServiceManager::Stop waits for
   // its own child when it gets there first) never shows up as a zombie
   // here: forget it once it is gone or its pid belongs to someone else's
   // child, or it stays tracked forever and could be mistaken for a later

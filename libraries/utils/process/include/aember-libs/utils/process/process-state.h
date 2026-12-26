@@ -15,7 +15,7 @@
 namespace aember::utils::process {
 
 /**
- * Lifecycle states tracked by ProcessManager for each native process.
+ * Lifecycle states tracked by ServiceManager for each service.
  *
  * Valid transitions:
  *

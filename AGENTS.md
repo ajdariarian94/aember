@@ -86,7 +86,7 @@ image at all. A crash in them never takes PID 1 down.
   open/closed) and `{"type":"services","states":{name:state}}` (every
   service's state, on each change; containerd's StartGraph waits on it)
   through `Hub::Publish`, which also sends the last value to
-  channels added later, never blocking; ProcessManager hands the channel
+  channels added later, never blocking; ServiceManager hands the channel
   to the hub *before* the fork, so it is waiting when the daemon starts.
   Daemons call `ipc::ReceiveControl` right after `Channel::Inherited()`
   and whenever fd 3 is readable.
@@ -262,9 +262,9 @@ under `include/aember-libs/<lib>/`, CMake target `aember-libs::<lib>`.
 | `root-manager`      | Mounts the real root and does `pivot_root`; `PerformAbPivot` picks an A/B slot |
 | `mount-manager`     | Mounts and tracks filesystems |
 | `module-loader`     | Loads kernel modules from `modules.json` |
-| `process-manager`   | Spawns and tracks native processes (optionally with an ipc channel on fd 3) |
+| `process-manager`   | `Spawn()`: fork/exec of one service (stdout/stderr through the output relay, optional ipc channel on fd 3); no state |
 | `child-supervisor`  | Tracks service pids; `ReapZombies()` is PID 1's only reaper (see below) |
-| `service-manager`   | PID 1's service supervisor: dependency order, readiness, stop order |
+| `service-manager`   | PID 1's service supervisor, one table per service: dependency order, readiness, restarts, stop (SIGTERM/SIGKILL), stop order |
 | `device-health`     | Heartbeat + `StatusReporter`: PID 1's status file `/var/log/aember-status.json` (read by the aember-stats container) |
 | `utils/*`           | config, ipc (service channels), logging (spdlog), module, mount, netlink (rtnetlink), package (`.aember` and `.aember-os`: verify, unpack, install, rollback; doc/aember-format.md), process, root, shell, signal (signalfd + epoll), slots (A/B state and its transitions; doc/system-updates.md) |
 

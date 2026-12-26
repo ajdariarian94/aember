@@ -276,7 +276,7 @@ TEST_F(ChildSupervisorTest, ReapZombiesDoesNotStealFromSynchronousWaiter) {
   EXPECT_EQ(failures, 0);
 }
 
-// Regression: a tracked child collected by someone else (ProcessManager::Stop
+// Regression: a tracked child collected by someone else (ServiceManager::Stop
 // waiting for its own child first) stayed tracked forever.
 TEST_F(ChildSupervisorTest, ForgetsTrackedChildReapedElsewhere) {
   const pid_t pid = ::fork();
