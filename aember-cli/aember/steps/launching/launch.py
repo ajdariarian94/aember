@@ -96,6 +96,12 @@ def qmp_args(path: str | None) -> list[str]:
     return ["-qmp", f"unix:{path},server=on,wait=off"] if path else []
 
 
+# A USB tablet: an absolute pointer, so a click in the QEMU window lands
+# where the host's mouse is, without grabbing it (touch-screen apps such as
+# aember-clock; the x64 and aarch64 kernels have xhci, usbhid and evdev
+# built in).
+POINTER = ("-device", "qemu-xhci", "-device", "usb-tablet")
+
 QEMU_PROFILES: dict[str, QemuProfile] = {
     "x64-poky-linux": QemuProfile(
         binary="qemu-system-x86_64",
@@ -104,7 +110,7 @@ QEMU_PROFILES: dict[str, QemuProfile] = {
         drive="if=ide,format=raw",
         console="console=ttyS0",
         root="root=/dev/sda1",
-        display=("-vga", "virtio", "-display", "gtk"),
+        display=("-vga", "virtio", *POINTER, "-display", "gtk"),
     ),
     "x64-poky-linux-musl": QemuProfile(
         binary="qemu-system-x86_64",
@@ -113,7 +119,7 @@ QEMU_PROFILES: dict[str, QemuProfile] = {
         drive="if=ide,format=raw",
         console="console=ttyS0",
         root="root=/dev/sda1",
-        display=("-vga", "virtio", "-display", "gtk"),
+        display=("-vga", "virtio", *POINTER, "-display", "gtk"),
     ),
     "aarch64-poky-linux": QemuProfile(
         binary="qemu-system-aarch64",
@@ -124,7 +130,7 @@ QEMU_PROFILES: dict[str, QemuProfile] = {
         drive="if=virtio,format=raw",
         console="console=tty0 console=ttyAMA0,115200",
         root="root=/dev/vda1",
-        display=("-device", "virtio-gpu-pci", "-display", "gtk"),
+        display=("-device", "virtio-gpu-pci", *POINTER, "-display", "gtk"),
     ),
     "arm-poky-linux": QemuProfile(
         binary="qemu-system-arm",
@@ -155,7 +161,7 @@ QEMU_PROFILES: dict[str, QemuProfile] = {
         drive="if=virtio,format=raw",
         console="console=tty0 console=ttyAMA0,115200",
         root="root=/dev/vda1",
-        display=("-device", "virtio-gpu-pci", "-display", "gtk"),
+        display=("-device", "virtio-gpu-pci", *POINTER, "-display", "gtk"),
     ),
     "arm-poky-linux-musl": QemuProfile(
         binary="qemu-system-arm",
