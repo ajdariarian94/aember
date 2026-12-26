@@ -560,7 +560,9 @@ and `[pi02]` sections pick `bcm2711-rpi-4-b.dtb` or
 `dtoverlay=NAME` for the kernel asset's `dtb/overlays/NAME.dtbo` (all of
 them are copied to the card's `overlays/`; an unknown name fails):
 `aember-max98357a` (I2S speaker), `aember-pwm-backlight` (GPIO 13),
-`aember-ds3231` (RTC on I2C1); aember-resources v0.1.18+.
+`aember-ds3231` (RTC on I2C1); aember-resources v0.1.18+. `aember-thermal`
+(passive cooling at 75 °C: the mainline device trees only have the 90 °C
+power-off trip) is always applied when the asset has it.
 - `aember rpi image` (after `aember app build`/`pack` for
   aarch64-poky-linux) writes `build/rpi/aember-rpi4-v<V>.img`: p1 FAT32
   (type 0x0c, `AEMBERBOOT`) with the pinned Raspberry Pi firmware

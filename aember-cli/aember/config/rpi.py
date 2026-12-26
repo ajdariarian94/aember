@@ -32,6 +32,9 @@ FIRMWARE_FILES: dict[str, str] = {
 # Device trees from the aember-resources kernel asset (kernel/dtb/).
 DTB_PI4 = "bcm2711-rpi-4-b.dtb"
 DTB_ZERO2W = "bcm2837-rpi-zero-2-w.dtb"  # aember-resources v0.1.18+
+# Always applied when the kernel asset has them: passive cooling at 75 °C
+# (the mainline device trees only power off at 90 °C).
+DEFAULT_OVERLAYS = ["aember-thermal"]
 DTB_PI3 = "bcm2837-rpi-3-b.dtb"  # QEMU raspi3b smoke test only
 
 ROOT_LABEL = "aember-root"

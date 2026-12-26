@@ -107,7 +107,12 @@ class RpiImageStep(Step):
                 shutil.copy2(dtb_dir / dtb, boot)
             elif dtb == rpi.DTB_ZERO2W:
                 log.warning("%s: no Zero 2 W device tree (kernel asset < v0.1.18)", dtb)
-        overlays = list(ctx.data.get("overlays") or [])
+        overlays = [
+            o
+            for o in rpi.DEFAULT_OVERLAYS
+            if (dtb_dir / "overlays" / f"{o}.dtbo").exists()
+        ]
+        overlays += [o for o in ctx.data.get("overlays") or [] if o not in overlays]
         copy_overlays(dtb_dir / "overlays", boot / "overlays", overlays)
         (boot / "config.txt").write_text(rpi.config_txt(overlays))
         (boot / "cmdline.txt").write_text(rpi.CMDLINE_TXT)
