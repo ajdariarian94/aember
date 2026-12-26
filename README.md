@@ -82,6 +82,7 @@ A board is its overlay `resources/<arch>/rootfs/`:
 | `etc/aember/keys/*.pub` | keys whose signatures the device trusts |
 
 Every key and default: [doc/configuration.md](doc/configuration.md).
+Writing an app (a container) for aember: [doc/app-contract.md](doc/app-contract.md).
 
 ## Related repositories
 
