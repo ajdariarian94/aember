@@ -12,8 +12,11 @@
 #include <aember-libs/utils/package/package.h>
 #include <aember-services/containerd/container-parser.h>
 
+#include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <set>
@@ -182,7 +185,67 @@ std::expected<ContainerConfig, std::string> ParseContainerConfig(
   if (!seconds("restart_delay", cfg.restart_delay)) {
     return std::unexpected(error);
   }
+  if (const auto it = json.find("host_dirs"); it != json.end()) {
+    if (!it->is_array()) return std::unexpected("'host_dirs' must be a list");
+    for (const auto& entry : *it) {
+      ContainerConfig::HostDir host;
+      const nlohmann::json* path = &entry;
+      if (entry.is_object()) {
+        const auto p = entry.find("path");
+        if (p == entry.end()) {
+          return std::unexpected("'host_dirs': an entry without 'path'");
+        }
+        path = &*p;
+        if (const auto m = entry.find("mode"); m != entry.end()) {
+          const std::string text = m->is_string() ? m->get<std::string>() : "";
+          unsigned mode = 0;
+          const auto [end, ec] =
+              std::from_chars(text.data(), text.data() + text.size(), mode, 8);
+          if (text.empty() || ec != std::errc{} ||
+              end != text.data() + text.size() || mode > 07777) {
+            return std::unexpected(
+                "'host_dirs': 'mode' must be an octal string like \"0700\"");
+          }
+          host.mode = mode;
+        }
+      }
+      if (!path->is_string()) {
+        return std::unexpected("'host_dirs': paths must be strings");
+      }
+      host.path = path->get<std::string>();
+      const std::filesystem::path p{host.path};
+      const bool allowed =
+          (host.path.starts_with("/run/") ||
+           host.path.starts_with("/var/lib/")) &&
+          p.lexically_normal().string() == host.path &&
+          std::ranges::none_of(p, [](const auto& c) { return c == ".."; });
+      if (!allowed) {
+        return std::unexpected(
+            "'host_dirs': '" + host.path +
+            "' is not a plain path under /run/ or /var/lib/");
+      }
+      cfg.host_dirs.push_back(std::move(host));
+    }
+  }
   return cfg;
+}
+
+std::vector<std::string> HostReachingKeys(std::string_view lxc_conf) {
+  std::vector<std::string> keys;
+  std::istringstream in{std::string{lxc_conf}};
+  std::string line;
+  while (std::getline(in, line)) {
+    const auto first = line.find_first_not_of(" \t");
+    if (first == std::string::npos || line[first] == '#') continue;
+    const auto eq = line.find('=', first);
+    std::string key = line.substr(
+        first, eq == std::string::npos ? std::string::npos : eq - first);
+    key.erase(key.find_last_not_of(" \t\r") + 1);
+    if (key.starts_with("lxc.hook.") || key == "lxc.include") {
+      keys.push_back(std::move(key));
+    }
+  }
+  return keys;
 }
 
 std::expected<ContainerConfig, std::string> LoadContainerConfig(

@@ -66,6 +66,15 @@ struct ContainerConfig {
   /// ran for kStableRun counts as healthy again (the count resets).
   unsigned max_restart_attempts{0};
   std::chrono::seconds restart_delay{5};
+
+  /// Host directories the container's bind mounts need (config.json's
+  /// "host_dirs"): created before each start, with their mode if given.
+  /// Only under /run/ or /var/lib/. Replaces lxc.hook.pre-start mkdir.
+  struct HostDir {
+    std::string path;
+    std::optional<unsigned> mode;  ///< e.g. 0700
+  };
+  std::vector<HostDir> host_dirs;
 };
 
 /// A run this long resets the restart count.

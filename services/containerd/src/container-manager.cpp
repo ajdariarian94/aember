@@ -535,6 +535,21 @@ bool ContainerManager::Start(ContainerEntry& e) {
   // Ensure host /var/log exists before starting LXC bind mounts
   std::error_code ec;
   std::filesystem::create_directories("/var/log", ec);
+  // And what the container's bind mounts need ("host_dirs").
+  for (const auto& dir : e.config.host_dirs) {
+    std::filesystem::create_directories(dir.path, ec);
+    if (ec) {
+      log_.warn("'{}': host dir {}: {}", e.config.name, dir.path, ec.message());
+      continue;
+    }
+    if (dir.mode && ::chmod(dir.path.c_str(), *dir.mode) != 0) {
+      log_.warn("'{}': chmod {:o} {}: {}",
+                e.config.name,
+                *dir.mode,
+                dir.path,
+                std::system_category().message(errno));
+    }
+  }
 
   log_.debug("Starting LXC container '{}'", e.config.name);
 
