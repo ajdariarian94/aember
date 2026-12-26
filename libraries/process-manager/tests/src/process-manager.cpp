@@ -11,6 +11,7 @@
 #include <aember-libs/child-supervisor/child-supervisor.h>
 #include <aember-libs/process-manager/process-manager.h>
 #include <aember-libs/utils/ipc/channel.h>
+#include <aember-libs/utils/logging/logging.h>
 
 #include <gtest/gtest.h>
 
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <thread>
@@ -515,3 +517,41 @@ TEST(ProcessManagerRestartTest, RestartWaitsForItsDelay) {
 }
 
 }  // namespace
+
+// Regression: services' raw output (liblxc's stderr, printf) inherited PID
+// 1's console and wrote over an open debug shell. Now it goes through a
+// relay: to the log file only while console logging is off.
+TEST(ProcessManagerOutputTest, RawOutputGoesToTheLogWhileTheConsoleIsMuted) {
+  namespace logging = aember::utils::logging;
+  const auto log = std::filesystem::temp_directory_path() /
+                   ("pm-relay-" + std::to_string(::getpid()) + ".log");
+  std::filesystem::remove(log);
+  logging::enable_file_logging(log);
+  logging::set_console_logging(false);
+
+  ProcessManager pm;
+  auto cfg = SleepConfig("talker");
+  cfg.executable = "/bin/sh";
+  cfg.args = {"-c", "echo out-line; echo err-line >&2"};
+  ASSERT_TRUE(pm.AddProcess(cfg));
+  const auto pid = pm.Start("talker");
+  ASSERT_TRUE(pid);
+  int status = 0;
+  ASSERT_EQ(::waitpid(*pid, &status, 0), *pid);
+
+  std::string text;
+  for (int i = 0; i < 200; ++i) {
+    logging::flush();
+    std::ifstream in{log};
+    text.assign(std::istreambuf_iterator<char>{in}, {});
+    if (text.find("[talker] err-line") != std::string::npos &&
+        text.find("[talker] out-line") != std::string::npos) {
+      break;
+    }
+    std::this_thread::sleep_for(10ms);
+  }
+  logging::set_console_logging(true);
+  EXPECT_NE(text.find("[talker] out-line"), std::string::npos) << text;
+  EXPECT_NE(text.find("[talker] err-line"), std::string::npos) << text;
+  std::filesystem::remove(log);
+}
