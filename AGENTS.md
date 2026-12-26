@@ -634,7 +634,12 @@ shell exits, `d` opens a new one). `aember.shell=1` on the kernel command
 line opens one at boot: `aember app launch --debug-shell` adds it, on a
 board it goes into the boot loader's command line (`cmdline.txt` on a
 Raspberry Pi). If the switch to the real root fails, the initramfs opens
-an emergency shell by itself. While a shell is open the console log of PID 1
+an emergency shell by itself. `aember.shell=initramfs` opens a shell in
+the initramfs *before* the switch (root mount problems; boot goes on when
+it exits); `aember.shell=off` disables every shell (no `d`, no emergency
+shell): production images put it on their command line
+(`DebugShell::ModeFromCmdline`, last `aember.shell=` wins). QEMU scenarios:
+`initramfs-shell`, `emergency-shell` (an empty disk), `shell-off`. While a shell is open the console log of PID 1
 and of its daemons is muted (`set_console_logging`, passed on to netd and
 containerd over ipc); the file logs keep everything
 (`/var/log/aember-init.log`, `aember-netd.log`, `aember-containerd.log`). In headless

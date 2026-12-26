@@ -9,6 +9,14 @@
  *        opened right away (kernel parameter aember.shell=1, or as the
  *        emergency shell when the switch to the real root fails).
  *
+ *        aember.shell= on the kernel command line (the last one counts):
+ *          1|yes|true   a shell at boot, then 'd' as usual
+ *          initramfs    a shell in the initramfs before the switch to the
+ *                       real root (root mount problems); boot goes on when
+ *                       it exits
+ *          0|no|off     no shell at all: no 'd', no emergency shell
+ *                       (production images put it on their command line)
+ *
  *        PID 1's reaper collects the shell, so the listener never waits for
  *        it itself: OnSpawn registers the pid (ChildSupervisor::AddChild)
  *        and IsAlive asks whether it is still tracked.
@@ -30,6 +38,9 @@
 #include <sys/types.h>
 
 namespace aember::utils::shell {
+
+/// What aember.shell= asks for (see the file comment).
+enum class ShellMode { kKey, kNow, kInitramfs, kOff };
 
 class DebugShell {
  public:
@@ -65,6 +76,13 @@ class DebugShell {
 
   /// True if the kernel command line has aember.shell=1 (or =yes/=true).
   static bool RequestedOnCmdline(const std::string& path = "/proc/cmdline");
+
+  /// The mode aember.shell= selects; kKey without one (or an unknown value).
+  static ShellMode ModeFromCmdline(const std::string& path = "/proc/cmdline");
+
+  /// Open a shell on @p console now and wait until it exits (the initramfs,
+  /// before PID 1's reaper runs). Returns false if it could not start.
+  bool RunBlocking(const std::string& console = "/dev/console");
 
  private:
   void Listen(std::stop_token st, const std::string& console, bool shell_now);

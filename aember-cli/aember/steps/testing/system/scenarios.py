@@ -31,7 +31,7 @@ from pathlib import Path
 from aember.steps.launching.launch import QemuProfile
 from aember.steps.packaging.rootfs import run_guestfish, tar_in_commands
 from aember.steps.packaging.system import is_ab_disk
-from aember.steps.testing.system.vm import Vm, vm_command
+from aember.steps.testing.system.vm import PROMPT, READY, Vm, vm_command
 from aember.utils import aember_package, ed25519, system_image
 
 log = logging.getLogger("aember.systemtest")
@@ -417,6 +417,62 @@ def debug_shell(system: System) -> None:
         vm.close_shell()
         vm.open_shell()
         vm.sh("true")
+
+
+@scenario(
+    "initramfs-shell",
+    "aember.shell=initramfs: a shell before the switch to the real root; "
+    "boot goes on when it exits",
+)
+def initramfs_shell(system: System) -> None:
+    with system.boot(append="aember.shell=initramfs") as vm:
+        vm.wait_for(PROMPT, UP_TIMEOUT, what="the initramfs shell's prompt")
+        if "Initramfs detected" in vm.console.text:
+            raise vm.fail("the shell opened after the pivot had started")
+        # Still the initramfs: PID 1 is aember as /init.
+        if (comm := vm.sh("cat /proc/1/comm")) != "init":
+            raise vm.fail(f"PID 1 is '{comm}', not the initramfs' /init")
+        vm.sh("test -d /dev && test -e /proc/cmdline")
+        start = vm.console.mark()
+        vm.send("exit\n")
+        vm.wait_for(READY, UP_TIMEOUT, start, what="boot after the shell")
+        vm.open_shell()
+        if (comm := vm.sh("cat /proc/1/comm")) != "aember":
+            raise vm.fail(f"PID 1 after the pivot is '{comm}'")
+
+
+@scenario(
+    "emergency-shell",
+    "no usable root (an empty disk): the initramfs opens the emergency shell",
+)
+def emergency_shell(system: System) -> None:
+    empty = system.log_dir / "empty-disk.img"
+    with empty.open("wb") as f:
+        f.truncate(64 * 1024 * 1024)
+    try:
+        with system.boot(rootfs=empty) as vm:
+            vm.wait_for(r"Continuing in initramfs", UP_TIMEOUT, what="the failed pivot")
+            vm.wait_for(PROMPT, UP_TIMEOUT, what="the emergency shell's prompt")
+            # Still the initramfs' /init (aember): PID 1 didn't die.
+            if (comm := vm.sh("cat /proc/1/comm")) != "init":
+                raise vm.fail(f"PID 1 is '{comm}', not the initramfs' /init")
+            vm.sh("test -e /proc/cmdline")
+    finally:
+        empty.unlink(missing_ok=True)
+
+
+@scenario(
+    "shell-off",
+    "aember.shell=off (production): d opens no shell; the system runs",
+)
+def shell_off(system: System) -> None:
+    with system.boot(append="aember.shell=off") as vm:
+        vm.wait_ready(UP_TIMEOUT)
+        vm.wait_for(r"Debug shell disabled", 5, what="'Debug shell disabled'")
+        start = vm.console.mark()
+        vm.send("d")
+        if vm.console.wait_for(PROMPT, 5 * vm.scale, start):
+            raise vm.fail("d opened a shell with aember.shell=off")
 
 
 # The service killed by service-restart: restarts on failure, and its

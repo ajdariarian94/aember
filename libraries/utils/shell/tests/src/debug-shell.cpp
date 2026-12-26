@@ -88,6 +88,51 @@ TEST(DebugShellTest, CmdlineFlag) {
   EXPECT_FALSE(DebugShell::RequestedOnCmdline("/nonexistent/cmdline"));
 }
 
+TEST(DebugShellTest, CmdlineModes) {
+  using aember::utils::shell::ShellMode;
+  EXPECT_EQ(DebugShell::ModeFromCmdline(WriteCmdline("console=ttyS0 rw")),
+            ShellMode::kKey);
+  EXPECT_EQ(DebugShell::ModeFromCmdline(WriteCmdline("aember.shell=true")),
+            ShellMode::kNow);
+  EXPECT_EQ(DebugShell::ModeFromCmdline(WriteCmdline("aember.shell=initramfs")),
+            ShellMode::kInitramfs);
+  for (const char* off : {"aember.shell=0",
+                          "aember.shell=off",
+                          "aember.shell=no",
+                          "aember.shell=false"}) {
+    EXPECT_EQ(DebugShell::ModeFromCmdline(WriteCmdline(off)), ShellMode::kOff)
+        << off;
+  }
+  // The last one counts (a bootloader appends to the board's line).
+  EXPECT_EQ(DebugShell::ModeFromCmdline(
+                WriteCmdline("aember.shell=off quiet aember.shell=1")),
+            ShellMode::kNow);
+  EXPECT_EQ(DebugShell::ModeFromCmdline(WriteCmdline("aember.shell=maybe")),
+            ShellMode::kKey);
+  EXPECT_EQ(DebugShell::ModeFromCmdline("/nonexistent/cmdline"),
+            ShellMode::kKey);
+  EXPECT_FALSE(
+      DebugShell::RequestedOnCmdline(WriteCmdline("aember.shell=initramfs")));
+}
+
+// The initramfs shell: blocks until the shell exits.
+TEST(DebugShellTest, RunBlockingWaitsForTheShell) {
+  Pty pty;
+  ASSERT_TRUE(pty.ok());
+  std::atomic<bool> done{false};
+  std::thread runner{[&] {
+    DebugShell shell;
+    EXPECT_TRUE(shell.RunBlocking(pty.slave()));
+    done = true;
+  }};
+  std::this_thread::sleep_for(300ms);
+  EXPECT_FALSE(done);
+  pty.Type("exit\n");
+  for (int i = 0; i < 100 && !done; ++i) std::this_thread::sleep_for(50ms);
+  EXPECT_TRUE(done);
+  runner.join();
+}
+
 // No key, no shell: Start() returns at once and nothing is spawned.
 TEST(DebugShellTest, StartDoesNotBlockOrSpawn) {
   Pty pty;
