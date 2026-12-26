@@ -8,11 +8,14 @@
  * @copyright Copyright (c) 2025, Aember, All rights reserved.
  */
 
+#include <aember-libs/utils/package/install.h>
 #include <aember-services/containerd/container-manager.h>
+#include <aember-services/containerd/container-parser.h>
 #include <aember-services/containerd/init-wrapper.h>
 #include <aember-services/containerd/lxc-api.h>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -20,6 +23,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <ranges>
 #include <sstream>
 #include <string>
@@ -507,6 +511,31 @@ bool ContainerManager::Create(ContainerEntry& e) {
     return false;
   }
 
+  // Keys that reach the host (hooks run as root there, includes read host
+  // files): refused for an unsigned package; a signed one is trusted by its
+  // signature, for now (the containers used hooks to create host_dirs).
+  {
+    std::ifstream in{e.config.config_path};
+    const std::string text{std::istreambuf_iterator<char>{in}, {}};
+    if (const auto keys = HostReachingKeys(text); !keys.empty()) {
+      const auto dir =
+          std::filesystem::path{e.config.config_path}.parent_path().string();
+      const auto installed = utils::package::ReadInstalled(dir);
+      if (!installed || !installed->signed_by) {
+        log_.error(
+            "'{}': unsigned package uses {} (runs on the host); not "
+            "started — use \"host_dirs\" in config.json",
+            e.config.name,
+            fmt::join(keys, ", "));
+        return false;
+      }
+      log_.warn("'{}' uses {} (signed by {}); deprecated: use \"host_dirs\"",
+                e.config.name,
+                fmt::join(keys, ", "),
+                *installed->signed_by);
+    }
+  }
+
   // Load LXC config
   if (!e.lxc->load_config(e.lxc, e.config.config_path.c_str())) {
     log_.error("Failed to load config '{}' for '{}'",
@@ -535,6 +564,21 @@ bool ContainerManager::Start(ContainerEntry& e) {
   // Ensure host /var/log exists before starting LXC bind mounts
   std::error_code ec;
   std::filesystem::create_directories("/var/log", ec);
+  // And what the container's bind mounts need ("host_dirs").
+  for (const auto& dir : e.config.host_dirs) {
+    std::filesystem::create_directories(dir.path, ec);
+    if (ec) {
+      log_.warn("'{}': host dir {}: {}", e.config.name, dir.path, ec.message());
+      continue;
+    }
+    if (dir.mode && ::chmod(dir.path.c_str(), *dir.mode) != 0) {
+      log_.warn("'{}': chmod {:o} {}: {}",
+                e.config.name,
+                *dir.mode,
+                dir.path,
+                std::system_category().message(errno));
+    }
+  }
 
   log_.debug("Starting LXC container '{}'", e.config.name);
 

@@ -60,9 +60,19 @@ aember package inspect app.aember --keys resources/x64-poky-linux/rootfs/etc/aem
   "stop_timeout": 5,
   "restart_policy": "always",
   "max_restart_attempts": 0,
-  "restart_delay": 2
+  "restart_delay": 2,
+  "host_dirs": ["/run/aember-stats", {"path": "/var/lib/x", "mode": "0700"}]
 }
 ```
+
+`host_dirs` (optional) are the host directories the container's bind mounts
+need: containerd creates them before each start, with `mode` (an octal
+string) if given. Only plain paths under `/run/` or `/var/lib/`.
+
+**lxc.container.conf** may not reach the host: `lxc.hook.*` (commands run
+on the host, as root) and `lxc.include` stop an unsigned package from
+starting; a signed one only logs a warning for now (the container
+repositories used `lxc.hook.pre-start` to create what `host_dirs` creates).
 
 `name` must be the package's file name without `.aember`:
 `[a-z0-9][a-z0-9._-]*`, at most 64 characters, not ending in `.prev` or

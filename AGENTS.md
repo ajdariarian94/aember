@@ -148,6 +148,11 @@ image at all. A crash in them never takes PID 1 down.
     liblxc forks without exec and gives the container init the caller's
     mask, so with containerd's signalfd mask nothing in a container got
     SIGTERM and shells there never saw SIGCHLD.
+  - `"host_dirs"`: host directories the bind mounts need, created (with
+    their `"mode"`) before each start; only under `/run/`, `/var/lib/`.
+    `HostReachingKeys()`: `lxc.hook.*` and `lxc.include` in a package's
+    `lxc.container.conf` refuse the start of an unsigned package and log
+    a warning for a signed one (`package.json`'s `signed_by`).
   - **Restarts:** `"restart_policy"` `no` (default) / `on-failure` /
     `always`, `"max_restart_attempts"` (0 = no limit; reset after 60 s of
     running), `"restart_delay"` (s). `ContainerManager::NextRestart`

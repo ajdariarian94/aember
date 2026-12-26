@@ -68,6 +68,11 @@ std::expected<BoardContainers, std::string> ParseBoardContainers(
 std::expected<BoardContainers, std::string> LoadBoardContainers(
     const std::string& path);
 
+/// The keys of an lxc.container.conf (its text) that reach outside the
+/// container: lxc.hook.* (commands run on the host, as root) and
+/// lxc.include (more config from a host file). One entry per line.
+std::vector<std::string> HostReachingKeys(std::string_view lxc_conf);
+
 /// A container's config.json; the paths come from its name under @p root
 /// (<root>/<name>/image.squashfs, lxc.container.conf;
 /// <root>/containers/<name> for its root file system). Never throws.

@@ -27,6 +27,7 @@ namespace {
 namespace fs = std::filesystem;
 using aember::containerd::ContainerState;
 using aember::containerd::ContainerStateToString;
+using aember::containerd::HostReachingKeys;
 using aember::containerd::LoadContainerConfig;
 using aember::containerd::ParseBoardContainers;
 using aember::containerd::ParseBridges;
@@ -227,6 +228,55 @@ TEST(ParseBridgesTest, MissingOrWrongList) {
   EXPECT_TRUE(errors.empty());
   EXPECT_TRUE(ParseBridges({{"bridges", "lxcbr0"}}, errors).empty());
   EXPECT_EQ(errors.size(), 1U);
+}
+
+// "host_dirs": what lxc.hook.pre-start mkdir did, without a host command.
+TEST(ContainerConfigTest, HostDirs) {
+  const auto c = ParseContainerConfig(With(R"({"host_dirs": [
+      "/run/aember-stats",
+      {"path": "/var/lib/aember-auth", "mode": "0700"}]})"));
+  ASSERT_TRUE(c) << c.error();
+  ASSERT_EQ(c->host_dirs.size(), 2U);
+  EXPECT_EQ(c->host_dirs[0].path, "/run/aember-stats");
+  EXPECT_FALSE(c->host_dirs[0].mode.has_value());
+  EXPECT_EQ(c->host_dirs[1].path, "/var/lib/aember-auth");
+  EXPECT_EQ(c->host_dirs[1].mode, 0700U);
+  EXPECT_TRUE(ParseContainerConfig(json::parse(kValid))->host_dirs.empty());
+}
+
+TEST(ContainerConfigTest, HostDirsStayUnderRunAndVarLib) {
+  for (const char* bad : {
+           R"({"host_dirs": "/run/x"})",                     // not a list
+           R"({"host_dirs": [42]})",                         // not a path
+           R"({"host_dirs": ["/etc/x"]})",                   // elsewhere
+           R"({"host_dirs": ["/run"]})",                     // the root itself
+           R"({"host_dirs": ["/run/../etc"]})",              // escapes
+           R"({"host_dirs": ["/var/lib/a/../../../etc"]})",  // escapes
+           R"({"host_dirs": ["/run//x"]})",                  // not normal
+           R"({"host_dirs": ["run/x"]})",                    // relative
+           R"({"host_dirs": [{"mode": "0700"}]})",           // no path
+           R"({"host_dirs": [{"path": "/run/x", "mode": 700}]})",  // number
+           R"({"host_dirs": [{"path": "/run/x", "mode": "0789"}]})",
+           R"({"host_dirs": [{"path": "/run/x", "mode": "17777"}]})",
+       }) {
+    EXPECT_FALSE(ParseContainerConfig(With(bad))) << bad;
+  }
+}
+
+TEST(HostReachingKeysTest, HooksAndIncludesOnly) {
+  const auto keys = HostReachingKeys(R"(# a comment: lxc.hook.start = x
+lxc.uts.name = demo
+lxc.mount.entry = /run/aember-stats run/aember-stats none bind 0 0
+  lxc.hook.pre-start = /bin/sh -c "mkdir -p /run/x"
+lxc.hook.mount=/bin/true
+lxc.include = /usr/share/lxc/config/common.conf
+lxc.includes = not a key we know
+)");
+  EXPECT_EQ(keys,
+            (std::vector<std::string>{
+                "lxc.hook.pre-start", "lxc.hook.mount", "lxc.include"}));
+  EXPECT_TRUE(HostReachingKeys("").empty());
+  EXPECT_TRUE(HostReachingKeys("lxc.cap.drop = sys_admin\n").empty());
 }
 
 }  // namespace
