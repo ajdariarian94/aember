@@ -46,6 +46,54 @@ def gzip_file(src: Path, dst: Path) -> None:
             shutil.copyfileobj(fin, fout, 1 << 20)
 
 
+QEMU_JSON = "qemu.json"
+PLACEHOLDERS = {
+    "kernel": "{kernel}",
+    "aember-initramfs.cpio.gz": "{initrd}",
+    "aember-rootfs.img": "{rootfs}",
+}
+
+
+def write_qemu_json(architecture: str, package_dir: Path) -> Path | None:
+    """
+    How to boot this package in QEMU, for tools without aember's CLI
+    (aember-build-helper's `run.py qemu`): the command with a window and
+    without (serial console on stdio), the package's files as {kernel},
+    {initrd}, {rootfs}. Part of the release's aember-app archive.
+    """
+    from aember.steps.launching.launch import QEMU_PROFILES, headless_profile
+
+    profile = QEMU_PROFILES.get(architecture)
+    if profile is None:
+        return None
+    files = {name: str(package_dir / name) for name in PLACEHOLDERS}
+    args = (
+        files["kernel"],
+        files["aember-initramfs.cpio.gz"],
+        files["aember-rootfs.img"],
+    )
+
+    def generic(cmd: list[str]) -> list[str]:
+        out = []
+        for a in cmd:
+            for name, ph in PLACEHOLDERS.items():
+                a = a.replace(files[name], ph)
+            out.append(a)
+        return out
+
+    serial = ["-serial", "stdio", "-monitor", "none"]
+    data = {
+        "format": 1,
+        "window": generic(profile.base_cmd(*args)) + ["-serial", "stdio"],
+        "headless": generic(headless_profile(profile).base_cmd(*args)) + serial,
+        "ready": "Aember Init run loop started",
+        "container_running": "Container '{name}': running",
+    }
+    path = package_dir / QEMU_JSON
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    return path
+
+
 # Maps build system architecture → kernel image filename
 KERNEL_IMAGE_NAMES: dict[str, str] = {
     "x64-poky-linux": "bzImage",
@@ -392,6 +440,8 @@ class PackStep(Step):
                 package_dir=package_dir,
                 extra_trees=[services_root, packages_root, tests_root, notices_root],
             )
+
+        write_qemu_json(ctx.architecture, package_dir)
 
         ctx.data.update(
             {

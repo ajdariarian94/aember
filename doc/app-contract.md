@@ -113,3 +113,26 @@ previous version or migrate it carefully.
 aember-build-helper writes `/usr/share/licenses/<name>/NOTICES.gz` into the
 image for the libraries it finds (C library, libstdc++, Qt, OpenSSL, …);
 name compiled-in libraries in the manifest's `notices`.
+
+## Trying an app in QEMU without an aember checkout
+
+Every release's `aember-app-<arch>-<type>-v<V>.tar.gz` is a bootable
+image: `kernel`, `aember-initramfs.cpio.gz`, `aember-rootfs.img` and
+`qemu.json` (from v0.15.0), the QEMU command for that architecture:
+
+```json
+{"format": 1,
+ "window":   ["qemu-system-x86_64", "...", "-kernel", "{kernel}", "..."],
+ "headless": ["...", "-display", "none", "-serial", "stdio", "-monitor", "none"],
+ "ready": "Aember Init run loop started",
+ "container_running": "Container '{name}': running"}
+```
+
+Replace `{kernel}`, `{initrd}`, `{rootfs}` with the files' paths. To add
+an app: copy the rootfs image, put the `.aember` into
+`/var/lib/aember/packages/` (on an A/B disk the data partition
+`aember-data` is `/var/lib`), add its `containers.json` entry
+(`/etc/aember/containers.json` on `aember-a`) and, for an unsigned
+development build, `"allow_unsigned": true` there. containerd installs it
+at boot; the console then shows `container_running`. aember-build-helper's
+`run.py qemu` does exactly this.
