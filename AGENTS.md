@@ -546,7 +546,8 @@ privileged helper container of the dev image (`steps/launching/chroot.py`).
   (type 0x0c, `AEMBERBOOT`) with the pinned Raspberry Pi firmware
   (`start4.elf`, `fixup4.dat`, tag `FIRMWARE_TAG`, sha256-checked,
   cached in `build/downloads/rpi-firmware/`), `config.txt`, `cmdline.txt`,
-  `kernel8.img`, the initramfs and the device trees from the kernel asset
+  `kernel8.img` (gzip: `aember app pack` compresses aarch64's 20 MB `Image`
+  to ~9 MB; the firmware and QEMU decompress it), the initramfs and the device trees from the kernel asset
   (`kernel/dtb/`, aember-resources v0.1.5+); p2 ext4 `aember-root` with the
   same tree as the QEMU rootfs. Size: a power of two (QEMU's -sd needs it).
 - Boot: firmware → kernel8.img + initramfs + bcm2711-rpi-4-b.dtb;

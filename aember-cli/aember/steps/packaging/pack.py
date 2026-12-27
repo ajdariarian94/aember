@@ -1,3 +1,4 @@
+import gzip
 import json
 import logging
 import shutil
@@ -28,6 +29,22 @@ from .system import (
 )
 
 log = logging.getLogger("aember.pack")
+
+# aarch64 kernels go out gzip-compressed: the uncompressed Image is ~20 MB,
+# and every loader decompresses it itself (the Raspberry Pi firmware for
+# kernel8.img, QEMU's -kernel on virt and raspi3b). arm32's zImage and x64's
+# bzImage compress themselves; riscv64's QEMU loader takes no gzip.
+GZIP_KERNEL_ARCHS = ("aarch64-poky-linux", "aarch64-poky-linux-musl")
+
+
+def gzip_file(src: Path, dst: Path) -> None:
+    """dst = gzip -9 of src, reproducible (no name, mtime 0)."""
+    with src.open("rb") as fin, dst.open("wb") as raw:
+        with gzip.GzipFile(
+            filename="", mode="wb", compresslevel=9, fileobj=raw, mtime=0
+        ) as fout:
+            shutil.copyfileobj(fin, fout, 1 << 20)
+
 
 # Maps build system architecture → kernel image filename
 KERNEL_IMAGE_NAMES: dict[str, str] = {
@@ -217,7 +234,15 @@ class PackStep(Step):
         if not kernel_src.exists():
             raise FileNotFoundError(f"Kernel image not found: {kernel_src}")
 
-        shutil.copy2(kernel_src, kernel_dst)
+        if ctx.architecture in GZIP_KERNEL_ARCHS:
+            gzip_file(kernel_src, kernel_dst)
+            log.info(
+                "Kernel gzip-compressed: %.1f → %.1f MB",
+                kernel_src.stat().st_size / 1e6,
+                kernel_dst.stat().st_size / 1e6,
+            )
+        else:
+            shutil.copy2(kernel_src, kernel_dst)
         return kernel_dst
 
     # ---- Main entry -------------------------------------------------------
