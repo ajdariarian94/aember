@@ -10,6 +10,7 @@ add_executable(
   ipc-unittest
   src/ipc.cpp
   src/ipc-properties.cpp
+  src/control-socket.cpp
 )
 
 target_include_directories(

@@ -15,9 +15,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <map>
+#include <optional>
 #include <string>
+#include <vector>
+
+#include <unistd.h>
 
 #include <aember-test/property.h>
 
@@ -190,6 +196,71 @@ TEST(PackageTarTest, HeaderRejects) {
   EXPECT_FALSE(with([](auto& b) { b[257] = 'X'; }));  // not ustar
   EXPECT_FALSE(with([](auto& b) { b[345] = 'p'; }));  // a prefix
   EXPECT_FALSE(with([](auto& b) { b[124] = '9'; }));  // size not octal
+}
+
+// The size field as tar writers really write it (mutation survivors in
+// Octal: leading spaces, space or NUL terminators, nothing after them).
+TEST(PackageTarTest, SizeFieldForms) {
+  const auto with_size = [](std::string_view field) {
+    auto b = pkg::TarHeader("x", 1);
+    std::fill(b.begin() + 124, b.begin() + 136, 0);
+    std::copy(field.begin(), field.end(), b.begin() + 124);
+    std::uint64_t sum = 0;
+    for (std::size_t i = 0; i < b.size(); ++i) {
+      sum += (i >= 148 && i < 156) ? ' ' : b[i];
+    }
+    const auto chk = std::format("{:06o}", sum);
+    std::copy(chk.begin(), chk.end(), b.begin() + 148);
+    b[154] = 0;
+    b[155] = ' ';
+    const auto member = pkg::ParseTarHeader(b);
+    return member && *member ? std::optional{(*member)->size} : std::nullopt;
+  };
+  EXPECT_EQ(with_size("00000000017"), 15U);
+  EXPECT_EQ(with_size("   17"), 15U);         // leading spaces
+  EXPECT_EQ(with_size("00000000017 "), 15U);  // space-terminated
+  EXPECT_EQ(with_size(std::string_view{"17\0\0", 4}), 15U);
+  EXPECT_FALSE(with_size("    "));  // no digits
+  EXPECT_FALSE(with_size(std::string_view{"", 0}));
+  EXPECT_FALSE(with_size(std::string_view{"17\0X", 4}));  // junk after
+  EXPECT_FALSE(with_size("17 1"));
+}
+
+TEST(PackageKeyTest, LoadKeysTakesValidPubFilesOnly) {
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("aember-keys-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir);
+  const auto pair = pkg::KeyPairFromSeed(FromHex32(
+      "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
+  const auto text = pkg::PublicKeyText(pair.public_key);
+  std::ofstream{dir / "b-release.pub"} << text;
+  std::ofstream{dir / "a-notes.txt"} << text;  // not .pub: ignored
+  std::ofstream{dir / "c-huge.pub"} << std::string(2000, 'A');
+  std::ofstream{dir / "d-broken.pub"} << "not a key";
+  std::vector<std::string> errors;
+  const auto keys = pkg::LoadKeys(dir.string(), errors);
+  ASSERT_EQ(keys.size(), 1U);
+  EXPECT_EQ(keys[0].name, "b-release");
+  EXPECT_EQ(keys[0].key, pair.public_key);
+  ASSERT_EQ(errors.size(), 2U);
+  EXPECT_NE(errors[0].find("c-huge.pub: too large"), std::string::npos);
+  EXPECT_NE(errors[1].find("d-broken.pub"), std::string::npos);
+
+  errors.clear();
+  EXPECT_TRUE(pkg::LoadKeys((dir / "missing").string(), errors).empty());
+  EXPECT_TRUE(errors.empty());
+  std::filesystem::remove_all(dir);
+}
+
+TEST(PackageVerifyPathTest, ADirectoryIsNoPackage) {
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("aember-notpkg-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir);
+  const auto verified = pkg::Verify(dir.string(), pkg::Policy{});
+  ASSERT_FALSE(verified);
+  EXPECT_NE(verified.error().find("too small"), std::string::npos)
+      << verified.error();
+  std::filesystem::remove_all(dir);
 }
 
 TEST(PackageTarTest, ReadsTheThreeFiles) {
