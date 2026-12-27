@@ -54,9 +54,12 @@ doc/performance.md). It contains no network or container code.
 ordinary services: a board lists them in its `services.json` or doesn't
 (e.g. ConnMan instead of `aember-netd`), and then their code isn't in the
 image at all. A crash in them never takes PID 1 down.
-- Build: `services/` is its own ExternalProject (after `libraries`); every
-  subdirectory with a CMakeLists.txt is a service, built against the
-  installed aember-libs with `aember_service()`
+- Build: one CMake project; `libraries/`, `executables/` and `services/`
+  are subdirectories of the top-level `CMakeLists.txt` (it was a superbuild
+  of three ExternalProjects until 2026-12-27; their `find_package(aember-libs)`
+  resolves to the in-tree targets through CMake's package redirect, and
+  `aember app build` runs `cmake --install`). Every services/ subdirectory
+  with a CMakeLists.txt is a service, built with `aember_service()`
   (`services/cmake/AemberService.cmake`: `<name>-core` static lib for the
   tests + the executable, stripped in Release, installed to
   `build/install/<arch>/<type>/services/`). How to write one:
@@ -217,7 +220,7 @@ all 8 targets, with the opt-in packages).
                         by .github/workflows/dev-image.yml; pulled, never built)
 aember-cli/             the `aember` CLI (Python, Typer): cli/, steps/, config/, utils/
 third_party/            vendored sources, unmodified (monocypher: SHA-512, Ed25519); not linted or analyzed
-CMakeLists.txt          Superbuild: ExternalProject libraries → executables, services
+CMakeLists.txt          The one CMake project: add_subdirectory libraries, executables, services
                         project VERSION here is the app version (CLI reads it)
 libraries/              aember-libs: one static lib per dir, + utils/<x>
 executables/aember/     main.cpp → the `aember` binary (PID 1)
@@ -245,7 +248,7 @@ Checkouts from before the move to aember-resources may still have:
 - a `build/configure/<arch>/<type>/` with the gcc-reflection compiler cached
   in its sub-project `CMakeCache.txt` files (symptom: "LTO version 15.1
   instead of the expected 16.0" at link time): delete that whole dir (not
-  just the caches, or ExternalProject skips its configure) and build again.
+  just the caches) and build again.
 - a `build/configure/<arch>/<type>/` configured with an older SDK whose
   target sysroot had another name (aarch64: `cortexa72-poky-linux`, now
   `cortexa53-poky-linux`): its cached compiler probe no longer counts the

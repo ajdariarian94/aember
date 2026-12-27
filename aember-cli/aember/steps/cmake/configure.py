@@ -48,6 +48,20 @@ def stale_probe(directory: Path, sysroot: str) -> Path | None:
     return None
 
 
+# The sub-build trees of the ExternalProject superbuild this replaced.
+OLD_SUB_BUILDS = ("aember-libs-prefix", "executables-prefix", "services-prefix")
+
+
+def drop_old_sub_builds(directory: Path) -> None:
+    """Remove the ExternalProject trees an older checkout left in
+    @p directory (stale objects and compile_commands.json)."""
+    for name in OLD_SUB_BUILDS:
+        old = directory / name
+        if old.is_dir():
+            log.info("Removing %s (from the old superbuild)", old)
+            shutil.rmtree(old)
+
+
 class ConfigureStep(Step):
 
     # ---- Command construction -----------------------------------------
@@ -102,9 +116,9 @@ class ConfigureStep(Step):
 
     def drop_stale_build_dir(self, ctx: Context) -> None:
         """Remove the build directory when its compiler probe comes from
-        another SDK (the whole directory: with only the caches gone,
-        ExternalProject would skip its configure). vcpkg's binary cache makes
-        the rebuild quick."""
+        another SDK (the whole directory, with its caches and objects).
+        vcpkg's binary cache makes the rebuild quick."""
+        drop_old_sub_builds(build_dir(ctx))
         sysroot = SDK_SYSROOT_MAP.get(ctx.architecture)
         probe = stale_probe(build_dir(ctx), sysroot) if sysroot else None
         if probe is None:

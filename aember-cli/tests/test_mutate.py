@@ -220,18 +220,11 @@ class FilesTest(unittest.TestCase):
             mutate.RunTests = original
 
     def test_build_dir(self):
-        self.assertEqual(
-            mutate.sub_build_dir(Path("/r"), "services/netd/src/x.cpp"),
-            Path(
-                "/r/build/configure/x64-poky-linux/Debug/services-prefix/src/"
-                "services-build"
-            ),
-        )
-        self.assertTrue(
-            str(mutate.sub_build_dir(Path("/r"), "libraries/a/src/x.cpp")).endswith(
-                "aember-libs-prefix/src/aember-libs-build"
+        for source in ("services/netd/src/x.cpp", "libraries/a/src/x.cpp"):
+            self.assertEqual(
+                mutate.sub_build_dir(Path("/r"), source),
+                Path("/r/build/configure/x64-poky-linux/Debug"),
             )
-        )
 
 
 def _ci_script(name):

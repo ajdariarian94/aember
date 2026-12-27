@@ -3,7 +3,6 @@ from aember.config.build import build_jobs
 from aember.core.context import Context
 from aember.core.step import Step
 from aember.utils.runner import CommandRunner
-from aember.utils.merge_compile_command import CompileCommandsMerger
 
 from .sdk_build import build_dir, install_dir, sdk_shell
 
@@ -26,6 +25,9 @@ class BuildStep(Step):
         ctx.data["build_dir"] = build_dir(ctx)
         ctx.data["install_dir"] = install_dir(ctx)
         CommandRunner.run(sdk_shell(ctx, self.cmake_command(ctx)), shell=True)
-        log.info("Merging compile_commands.json for clangd")
-        CompileCommandsMerger.merge(ctx)
+        # One CMake project: install the tree (bin/, services/, tests) the
+        # pack and test steps read.
+        CommandRunner.run(
+            sdk_shell(ctx, ["cmake", "--install", str(build_dir(ctx))]), shell=True
+        )
         log.info("Build step completed successfully")

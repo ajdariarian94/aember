@@ -5,10 +5,11 @@ cmake_minimum_required(VERSION 3.19.5)
 # Project definition
 #
 # Services are separate programs PID 1 starts from services.json. Each directory
-# here with a CMakeLists.txt is one service; it builds against the installed
-# aember-libs (find_package) and installs its executable into
-# ${CMAKE_INSTALL_PREFIX}/services, from where `aember app pack` copies the ones
-# a board's services.json lists. See services/README.md.
+# here with a CMakeLists.txt is one service; it builds against aember-libs
+# (find_package: the in-tree targets, see the top-level CMakeLists.txt) and
+# installs its executable into ${CMAKE_INSTALL_PREFIX}/services, from where
+# `aember app pack` copies the ones a board's services.json lists. See
+# services/README.md.
 #
 # ##############################################################################
 project(

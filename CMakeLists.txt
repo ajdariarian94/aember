@@ -13,87 +13,41 @@ project(
   aember
   VERSION 0.14.0
   HOMEPAGE_URL "https://github.com/ajdariarian94/aember.git"
-  DESCRIPTION "aember superbuild project"
+  DESCRIPTION "aember: PID 1, its libraries and services"
   LANGUAGES C
             CXX
 )
 
 # ##############################################################################
 #
-# External project definition
+# Subprojects
 #
 # ##############################################################################
-include(ExternalProject)
-
-# Forwarded to every sub-project (tools/cmake/AemberWarnings.cmake)
 option(
   AEMBER_WERROR
   "Treat aember's compiler warnings as errors"
   ON
 )
 
-ExternalProject_Add(
-  aember-libs
-  SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/libraries
-  BUILD_ALWAYS TRUE
-  CMAKE_ARGS -DARCHITECTURE=${ARCHITECTURE}
-             -DVCPKG_HOST_TRIPLET=${VCPKG_HOST_TRIPLET}
-             -DVCPKG_TARGET_TRIPLET=${VCPKG_TARGET_TRIPLET}
-             -DVCPKG_INSTALLED_DIR=${VCPKG_INSTALLED_DIR}
-             -DVCPKG_MANIFEST_INSTALL=${VCPKG_MANIFEST_INSTALL}
-             -DCMAKE_MODULE_PATH=${CMAKE_MODULE_PATH}
-             -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
-             -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}
-             -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
-             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-             -DAEMBER_INSTRUMENT=${AEMBER_INSTRUMENT}
-             -DAEMBER_WERROR=${AEMBER_WERROR}
-             -DBUILD_TESTS=${BUILD_TESTS}
-             -DVERSION=${PROJECT_VERSION}
-             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+# One CMake project: the libraries, the aember executable and the services are
+# subdirectories (they used to be three ExternalProjects, each configured and
+# installed on every build). They keep their own project() and install rules, so
+# the installed tree (bin/, services/, lib/cmake/aember-libs) is the same; the
+# consumers' find_package(aember-libs) resolves to the targets defined here (an
+# empty package config in CMake's redirect directory), and the aember-libs::...
+# names are the libraries' ALIAS targets.
+set(VERSION
+    ${PROJECT_VERSION}
 )
-
-ExternalProject_Add(
-  executables
-  DEPENDS aember-libs
-  SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/executables
-  BUILD_ALWAYS TRUE
-  CMAKE_ARGS -DVCPKG_HOST_TRIPLET=${VCPKG_HOST_TRIPLET}
-             -DVCPKG_TARGET_TRIPLET=${VCPKG_TARGET_TRIPLET}
-             -DVCPKG_INSTALLED_DIR=${VCPKG_INSTALLED_DIR}
-             -DVCPKG_MANIFEST_INSTALL=${VCPKG_MANIFEST_INSTALL}
-             -DCMAKE_MODULE_PATH=${CMAKE_MODULE_PATH}
-             -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
-             -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}
-             -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
-             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-             -DAEMBER_INSTRUMENT=${AEMBER_INSTRUMENT}
-             -DAEMBER_WERROR=${AEMBER_WERROR}
-             -DVERSION=${PROJECT_VERSION}
-             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+file(
+  WRITE
+  ${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/aember-libs-config.cmake
+  "# aember-libs: defined in this build (top-level CMakeLists.txt)\n"
 )
+add_subdirectory(libraries)
+add_subdirectory(executables)
 
 # Services: programs PID 1 starts from services.json (aember-netd,
 # aember-containerd, ...). Every directory under services/ with a CMakeLists.txt
 # is one; see services/README.md to add your own.
-ExternalProject_Add(
-  services
-  DEPENDS aember-libs
-  SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/services
-  BUILD_ALWAYS TRUE
-  CMAKE_ARGS -DVCPKG_HOST_TRIPLET=${VCPKG_HOST_TRIPLET}
-             -DVCPKG_TARGET_TRIPLET=${VCPKG_TARGET_TRIPLET}
-             -DVCPKG_INSTALLED_DIR=${VCPKG_INSTALLED_DIR}
-             -DVCPKG_MANIFEST_INSTALL=${VCPKG_MANIFEST_INSTALL}
-             -DCMAKE_MODULE_PATH=${CMAKE_MODULE_PATH}
-             -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
-             -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}
-             -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}
-             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
-             -DAEMBER_INSTRUMENT=${AEMBER_INSTRUMENT}
-             -DAEMBER_WERROR=${AEMBER_WERROR}
-             -DARCHITECTURE=${ARCHITECTURE}
-             -DBUILD_TESTS=${BUILD_TESTS}
-             -DVERSION=${PROJECT_VERSION}
-             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-)
+add_subdirectory(services)
