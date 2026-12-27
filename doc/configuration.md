@@ -133,6 +133,7 @@ from `aember-container.json`):
 | `restart_policy` | `"no"`, `"on-failure"`, `"always"` | `"no"` | what happens when the container stops by itself |
 | `max_restart_attempts` | unsigned | `0` | restarts in a row before giving up; `0` = no limit (a run of 60 s resets the count) |
 | `restart_delay` | seconds | `5` | wait before a restart |
+| `host_dirs` | array of paths or `{"path", "mode"}` | `[]` | host directories created before each start (under `/run/` or `/var/lib/`; `mode` an octal string): the host side of the container's bind mounts |
 
 `bridges` (optional): Linux bridges aember-containerd creates before the
 containers start, each `name` and optional `address` (CIDR). A container on
