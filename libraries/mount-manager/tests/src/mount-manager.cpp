@@ -1,5 +1,10 @@
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include <fcntl.h>
 #include <sched.h>
@@ -188,6 +193,58 @@ TEST(MountPointTest, UnmountAllKeepsWhatItCouldNotUnmount) {
   std::filesystem::remove(target);
 }
 
+TEST(MountPointTest, SquashfsThroughALoopDeviceWithATmpfsOnTmp) {
+  if (::geteuid() != 0) GTEST_SKIP() << "needs root";
+  AEMBER_REQUIRE_PRIVATE_MOUNTS();
+  if (std::system("command -v mksquashfs >/dev/null 2>&1") != 0) {
+    GTEST_SKIP() << "needs mksquashfs";
+  }
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("aember-sqfs-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir / "src" / "tmp");
+  std::ofstream{dir / "src" / "hello"} << "hi\n";
+  const auto image = dir / "image.squashfs";
+  ASSERT_EQ(std::system(("mksquashfs " + (dir / "src").string() + " " +
+                         image.string() + " -quiet -noappend >/dev/null")
+                            .c_str()),
+            0);
+  const auto target = (dir / "lower").string();
+  aember::mount_manager::MountManager mm;
+  ASSERT_TRUE(mm.MountSquashFS(image.string(), target));
+  std::string text;
+  std::getline(std::ifstream{target + "/hello"}, text);
+  EXPECT_EQ(text, "hi");
+  // Read-only, but /tmp is a writable tmpfs on top of it.
+  EXPECT_FALSE(std::ofstream{target + "/new"}.good());
+  EXPECT_TRUE(std::ofstream{target + "/tmp/scratch"}.good());
+  EXPECT_EQ(mm.TrackedTargets(),
+            (std::vector<std::string>{target, target + "/tmp"}));
+
+  // Regression: containerd unmounted the SquashFS without its tmpfs, so it
+  // was EBUSY at every stop and only detached lazily.
+  EXPECT_FALSE(mm.Unmount(target));
+  EXPECT_TRUE(mm.Unmount(target + "/tmp"));
+  EXPECT_TRUE(mm.Unmount(target));
+  EXPECT_FALSE(mm.IsMounted(target));
+  std::filesystem::remove_all(dir);
+}
+
+TEST(MountPointTest, SquashfsThatIsNoImageFails) {
+  if (::geteuid() != 0) GTEST_SKIP() << "needs root";
+  AEMBER_REQUIRE_PRIVATE_MOUNTS();
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("aember-nosqfs-" + std::to_string(::getpid()));
+  std::filesystem::create_directories(dir);
+  std::ofstream{dir / "junk.squashfs"} << "not a squashfs";
+  aember::mount_manager::MountManager mm;
+  EXPECT_FALSE(mm.MountSquashFS((dir / "junk.squashfs").string(),
+                                (dir / "lower").string()));
+  EXPECT_FALSE(mm.MountSquashFS((dir / "missing.squashfs").string(),
+                                (dir / "x").string()));
+  EXPECT_TRUE(mm.TrackedTargets().empty());
+  std::filesystem::remove_all(dir);
+}
+
 TEST_F(MountManagerTest, UnmountAllTwice) {
   // Calling UnmountAll twice should be safe
   manager_->UnmountAll();
@@ -288,7 +345,11 @@ TEST(LoopTest, AttachAndAutoclearAsRoot) {
     // (closing the fd early detached it before mount() could use it).
     EXPECT_TRUE(std::filesystem::exists(backing));
   }
-  // Handle gone, nothing mounted: autoclear has detached it.
+  // Handle gone, nothing mounted: autoclear detaches it (the kernel does
+  // that in the background, so give it a moment).
+  for (int i = 0; i < 200 && std::filesystem::exists(backing); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{10});
+  }
   EXPECT_FALSE(std::filesystem::exists(backing));
   std::filesystem::remove(img);
 }
