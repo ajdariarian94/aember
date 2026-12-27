@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+import re
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -14,6 +15,36 @@ from aember.core.context import Context
 from aember.core.step import Step
 from aember.steps.launching.launch import QEMU_PROFILES
 from aember.steps.testing.system.scenarios import SCENARIOS, System
+
+# Kernel reports that mean a bug, whatever the scenario checked: memory
+# errors (KASAN), locking (lockdep), sleeping in atomic context, list
+# corruption, BUG()s and panics. The debug kernel (AEMBER_KERNEL=kernel-debug,
+# booted with loglevel=5 so warnings show) finds most of them; any kernel can
+# print some. kmemleak keeps its findings in /sys/kernel/debug/kmemleak (its
+# periodic console line is KERN_INFO): read it from the debug shell.
+KERNEL_REPORT = re.compile(
+    r"BUG: |WARNING: possible (circular|recursive) locking"
+    r"|WARNING: suspicious RCU usage|list_(add|del) corruption"
+    r"|kmemleak: \d+ new suspected memory leaks|Kernel panic"
+)
+
+
+def kernel_reports(text: str) -> list[str]:
+    """The console lines of @p text that are kernel bug reports."""
+    return [line.strip() for line in text.splitlines() if KERNEL_REPORT.search(line)]
+
+
+def scenario_reports(log_dir: Path, name: str) -> list[str]:
+    """Kernel reports in the consoles of scenario @p name (<name>.log and
+    <name>-2.log, ... when it boots more than once)."""
+    found: list[str] = []
+    logs = [log_dir / f"{name}.log", *sorted(log_dir.glob(f"{name}-[0-9]*.log"))]
+    for path in logs:
+        if path.is_file():
+            text = path.read_text(errors="replace")
+            found += [f"{path.name}: {r}" for r in kernel_reports(text)]
+    return found
+
 
 log = logging.getLogger("aember.systemtest")
 
@@ -127,6 +158,8 @@ class SystemTestStep(Step):
                 ok, error = True, ""
             except AssertionError as e:
                 ok, error = False, str(e)
+            if ok and (reports := scenario_reports(log_dir, name)):
+                ok, error = False, "kernel reports:\n  " + "\n  ".join(reports[:10])
             secs = time.monotonic() - began
             results.append((name, ok, secs, error))
             if ok:
