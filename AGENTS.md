@@ -178,7 +178,7 @@ aember-resources (`../aember-resources`,
 <https://github.com/ajdariarian94/aember-resources>) builds the low-level
 pieces with kas/Yocto and publishes them as assets of the GitHub release
 `v<version>`. The version aember uses is pinned in
-`aember-cli/aember/config/resources.py` (`RESOURCES_VERSION`, now `0.1.17`;
+`aember-cli/aember/config/resources.py` (`RESOURCES_VERSION`, now `0.1.18`;
 all 8 targets, with the opt-in packages).
 
 `aember fetch-resources` (also the first step of `aember qemu build`,
@@ -542,8 +542,27 @@ privileged helper container of the dev image (`steps/launching/chroot.py`).
 - Ctrl-C/timeout = `docker stop` = SIGTERM to aember = clean shutdown; from
   the debug shell `kill -USR2 1` ends the run (exit 130; 129 for reboot).
 
-**Raspberry Pi 4: `aember rpi image | flash | launch`** (`steps/rpi/`,
-`config/rpi.py`). The aarch64 build boots on a Pi 4 from an SD card:
+**Board profiles: `aember app pack --board NAME`** (`resources/boards/`,
+`stage_board` in `steps/packaging/pack.py`): `resources/boards/NAME/rootfs`
+is copied over `resources/<arch>/rootfs` into
+`build/package/<arch>/<type>/board_overlay/`, and the pack reads that
+(containers, packages.json, services, modules.json): a board's file
+replaces the architecture's. The kernel stays the architecture's one; a
+board picks modules, opt-in packages and (Pi) overlays.
+`rpi-zero2w-clock`: the aember-clock device (`resources/boards/README.md`).
+
+**Raspberry Pi 4 / Zero 2 W: `aember rpi image | flash | launch`**
+(`steps/rpi/`, `config/rpi.py`). The aarch64 build boots on a Pi 4 and a
+Pi Zero 2 W from the same SD card (the same kernel; `config.txt`'s `[pi4]`
+and `[pi02]` sections pick `bcm2711-rpi-4-b.dtb` or
+`bcm2837-rpi-zero-2-w.dtb`, the Zero's firmware is `bootcode.bin`,
+`start.elf`, `fixup.dat`). `--overlay NAME` (repeatable) adds
+`dtoverlay=NAME` for the kernel asset's `dtb/overlays/NAME.dtbo` (all of
+them are copied to the card's `overlays/`; an unknown name fails):
+`aember-max98357a` (I2S speaker), `aember-pwm-backlight` (GPIO 13),
+`aember-ds3231` (RTC on I2C1); aember-resources v0.1.18+. `aember-thermal`
+(passive cooling at 75 °C: the mainline device trees only have the 90 °C
+power-off trip) is always applied when the asset has it.
 - `aember rpi image` (after `aember app build`/`pack` for
   aarch64-poky-linux) writes `build/rpi/aember-rpi4-v<V>.img`: p1 FAT32
   (type 0x0c, `AEMBERBOOT`) with the pinned Raspberry Pi firmware

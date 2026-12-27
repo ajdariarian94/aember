@@ -1,0 +1,7 @@
+{
+  "packages": [
+    "wifi",
+    "bluetooth",
+    "sound"
+  ]
+}

@@ -23,15 +23,40 @@ class RpiConfigTest(unittest.TestCase):
         self.assertIn("aember.watchdog=0", rpi.QEMU_PI3_APPEND)
         self.assertNotIn("aember.watchdog", rpi.CMDLINE_TXT)
 
-    def test_config_txt_loads_the_pi4_device_tree(self):
-        text = rpi.CONFIG_TXT.format(dtb=rpi.DTB_PI4)
+    def test_config_txt_picks_the_device_tree_per_board(self):
+        text = rpi.config_txt()
         self.assertIn("arm_64bit=1", text)
-        self.assertIn("device_tree=bcm2711-rpi-4-b.dtb", text)
         self.assertIn("enable_uart=1", text)
+        self.assertIn("[pi4]\ndevice_tree=bcm2711-rpi-4-b.dtb\n", text)
+        self.assertIn("[pi02]\ndevice_tree=bcm2837-rpi-zero-2-w.dtb\n", text)
+        self.assertNotIn("dtoverlay", text)
+
+    def test_config_txt_overlays_apply_to_every_board(self):
+        text = rpi.config_txt(["aember-max98357a", "aember-ds3231"])
+        tail = text.split("[all]\n", 1)[1]
+        self.assertEqual(tail, "dtoverlay=aember-max98357a\ndtoverlay=aember-ds3231\n")
+
+    def test_copy_overlays_refuses_unknown_names(self):
+        import tempfile
+        from pathlib import Path
+
+        from aember.steps.rpi.image import copy_overlays
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dest = Path(tmp, "src"), Path(tmp, "boot", "overlays")
+            src.mkdir()
+            (src / "aember-ds3231.dtbo").write_bytes(b"x")
+            copy_overlays(src, dest, ["aember-ds3231"])
+            self.assertTrue((dest / "aember-ds3231.dtbo").exists())
+            with self.assertRaises(FileNotFoundError) as e:
+                copy_overlays(src, dest, ["nope"])
+            self.assertIn("aember-ds3231", str(e.exception))
 
     def test_firmware_is_pinned_by_sha256(self):
         self.assertIn("start4.elf", rpi.FIRMWARE_FILES)
         self.assertIn("fixup4.dat", rpi.FIRMWARE_FILES)
+        for zero2w in ("bootcode.bin", "start.elf", "fixup.dat"):
+            self.assertIn(zero2w, rpi.FIRMWARE_FILES)
         for name, sha in rpi.FIRMWARE_FILES.items():
             self.assertRegex(sha, r"^[0-9a-f]{64}$", name)
 

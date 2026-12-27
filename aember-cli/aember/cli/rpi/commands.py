@@ -18,9 +18,16 @@ def image(
     build_type: BuildType = typer.Option(
         BuildType.release, help="Which packed build to put on the card"
     ),
+    overlay: list[str] = typer.Option(
+        [],
+        "--overlay",
+        help="Device-tree overlay for config.txt (repeatable), e.g. "
+        "aember-max98357a, aember-pwm-backlight, aember-ds3231",
+    ),
 ):
-    """Raspberry Pi 4 SD card image from the packed aarch64 system."""
+    """Raspberry Pi SD card image (Pi 4, Zero 2 W) from the packed aarch64 system."""
     ctx = Context(architecture=ARCH, build_type=build_type.value)
+    ctx.data["overlays"] = overlay
     Pipeline([RpiImageStep()]).run(ctx)
 
 

@@ -1,0 +1,22 @@
+2
+denylist
+[all]
+kexec_load errno 1
+kexec_file_load errno 1
+init_module errno 1
+finit_module errno 1
+delete_module errno 1
+open_by_handle_at errno 1
+swapon errno 1
+swapoff errno 1
+acct errno 1
+settimeofday errno 1
+clock_settime errno 1
+clock_adjtime errno 1
+adjtimex errno 1
+perf_event_open errno 1
+userfaultfd errno 1
+bpf errno 1
+keyctl errno 38
+add_key errno 38
+request_key errno 38
