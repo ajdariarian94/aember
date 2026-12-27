@@ -1,0 +1,9 @@
+{
+  "name": "bluetooth",
+  "description": "bluetoothd: the clock pairs with a phone and uses its internet (PAN, bnep0)",
+  "executable": "/bin/sh",
+  "args": ["-c", "while [ ! -S /run/dbus/system_bus_socket ]; do sleep 0.2; done; exec /usr/libexec/bluetooth/bluetoothd -n"],
+  "restart_on_failure": true,
+  "max_restarts": 0,
+  "restart_delay_ms": 3000
+}

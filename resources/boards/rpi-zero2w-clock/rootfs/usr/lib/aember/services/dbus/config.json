@@ -1,0 +1,9 @@
+{
+  "name": "dbus",
+  "description": "D-Bus system bus (bluetoothd, and the clock talking to it)",
+  "executable": "/bin/sh",
+  "args": ["-c", "mkdir -p /run/dbus /var/lib/dbus; [ -s /var/lib/dbus/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /var/lib/dbus/machine-id; exec /usr/bin/dbus-daemon --system --nofork --nopidfile"],
+  "restart_on_failure": true,
+  "max_restarts": 0,
+  "restart_delay_ms": 2000
+}
