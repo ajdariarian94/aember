@@ -382,6 +382,35 @@ TEST_F(PackageRecoverTest, AMissingVersionComesBack) {
   pkg::Recover(tmp.path() + "/none", notes);  // no root: nothing
 }
 
+// Mutation survivors: Recover touches only <name>, .<name>.new,
+// <name>.prev and <name>.exchange of valid names.
+TEST_F(PackageRecoverTest, OnlyItsOwnNamesAreTouched) {
+  fs::create_directories(root);
+  // Not ".<name>.new": no leading dot, or no ".new".
+  fs::create_directories(root + "/zz.new");
+  std::ofstream{root + "/zz.new/package.json"} << "{}";
+  fs::create_directories(root + "/.hidden");
+  // Invalid names keep their suffixed directories.
+  fs::create_directories(root + "/bad name!.prev");
+  fs::create_directories(root + "/.bad name!.new");
+  std::ofstream{root + "/.bad name!.new/package.json"} << "{}";
+  // A complete new version next to an existing one isn't moved over it
+  // (only a missing <name> comes back); the leftover is removed.
+  fs::create_directories(root + "/h");
+  fs::create_directories(root + "/.h.new");
+  std::ofstream{root + "/.h.new/package.json"} << "{}";
+
+  std::vector<std::string> notes;
+  pkg::Recover(root, notes);
+  EXPECT_TRUE(fs::exists(root + "/zz.new/package.json"));
+  EXPECT_FALSE(fs::exists(root + "/z"));
+  EXPECT_TRUE(fs::exists(root + "/.hidden"));
+  EXPECT_TRUE(fs::exists(root + "/bad name!.prev"));
+  EXPECT_FALSE(fs::exists(root + "/bad name!"));
+  EXPECT_FALSE(fs::exists(root + "/h/package.json"));
+  EXPECT_FALSE(fs::exists(root + "/.h.new"));
+}
+
 TEST_F(PackageRecoverTest, ExchangeSwapsTwoDirectories) {
   fs::create_directories(root + "/x");
   fs::create_directories(root + "/y");
