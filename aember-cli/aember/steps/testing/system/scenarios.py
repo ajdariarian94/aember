@@ -20,6 +20,7 @@ copy of the packed image with their containers and files in it.
 from __future__ import annotations
 
 import contextlib
+import os
 import json
 import logging
 import shutil
@@ -28,6 +29,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from aember.config.resources import KERNEL_ENV
 from aember.steps.launching.launch import QemuProfile
 from aember.steps.packaging.rootfs import run_guestfish, tar_in_commands
 from aember.steps.packaging.system import is_ab_disk
@@ -53,6 +55,15 @@ def partition_of(path: str, image: Path) -> tuple[str, str]:
     if is_ab_disk(image) and (path == VAR_LIB or path.startswith(VAR_LIB + "/")):
         return DATA_PARTITION, path[len(VAR_LIB) :] or "/"
     return SYSTEM_PARTITION, path
+
+
+def debug_kernel_args() -> str:
+    """With a debug kernel (AEMBER_KERNEL=kernel-debug when packing and
+    testing): loglevel=5, so lockdep's and WARN()'s reports (KERN_WARNING,
+    which `quiet` hides) reach the console the step checks. KASAN and BUG()
+    report at KERN_ERR and show anyway."""
+    variant = os.environ.get(KERNEL_ENV, "kernel")
+    return "loglevel=5" if variant != "kernel" else ""
 
 
 @dataclass
@@ -292,7 +303,7 @@ class System:
         cmd = vm_command(
             self.profile,
             self.package_dir,
-            append,
+            f"{append} {debug_kernel_args()}".strip(),
             extra_args,
             self.kvm,
             rootfs=rootfs,

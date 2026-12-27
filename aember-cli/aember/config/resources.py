@@ -12,6 +12,7 @@ Bump RESOURCES_VERSION to move to a newer aember-resources release.
 """
 
 import os
+import re
 from pathlib import Path
 
 RESOURCES_REPO = "ajdariarian94/aember-resources"
@@ -67,8 +68,19 @@ def component_dir(root: Path, architecture: str, component: str) -> Path:
     return root / RESOURCES_DIR / architecture / COMPONENT_DIRS[component]
 
 
+# Pack another kernel component, e.g. AEMBER_KERNEL=kernel-debug (KASAN,
+# lockdep, kmemleak; aember-resources builds it locally, it isn't released):
+# build/aember-resources/<arch>/<name>/, with its own modules.
+KERNEL_ENV = "AEMBER_KERNEL"
+
+
 def kernel_dir(root: Path, architecture: str) -> Path:
-    return component_dir(root, architecture, "kernel")
+    name = os.environ.get(KERNEL_ENV, "kernel")
+    if name == "kernel":
+        return component_dir(root, architecture, "kernel")
+    if not re.fullmatch(r"kernel-[a-z0-9-]+", name):
+        raise ValueError(f"{KERNEL_ENV}={name!r}: expected kernel-<variant>")
+    return root / RESOURCES_DIR / architecture / name
 
 
 def busybox_dir(root: Path, architecture: str) -> Path:
