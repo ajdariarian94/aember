@@ -610,22 +610,14 @@ bool ContainerManager::Stop(ContainerEntry& e) {
     UnmountPath(e.config.rootfs, log_);
     e.init_wrapper = false;
 
-    // At shutdown the SquashFS lowerdir can still be EBUSY after the overlay
-    // and its bind mounts are unmounted: something keeps the overlay
-    // superblock alive (cause not found yet; LXC monitor fds or a copy of
-    // the mount namespace are suspects). Try for 1 s, then detach it
-    // lazily: the loop device clears itself
-    // (autoclear) once the last user lets go.
-    bool unmounted = false;
-    for (int i = 0; i < 10 && !unmounted; ++i) {
-      unmounted = ::umount2(lower_dir.c_str(), 0) == 0 || errno == EINVAL;
-      if (!unmounted && errno != EBUSY) break;
-      if (!unmounted) {
-        std::this_thread::sleep_for(std::chrono::milliseconds{100});
-      }
-    }
-    if (!unmounted && ::umount2(lower_dir.c_str(), MNT_DETACH) == 0) {
-      log_.warn("{} still busy, detached lazily", lower_dir);
+    // MountSquashfs put a tmpfs on <lower>/tmp: while it is there the
+    // SquashFS is EBUSY (this was the "lowerdir busy at shutdown" that a
+    // lazy detach used to cover). If something still holds it, detach it
+    // lazily: the loop device clears itself (autoclear) once it is free.
+    mount_manager_->Unmount(lower_dir + "/tmp");
+    if (::umount2(lower_dir.c_str(), 0) != 0 && errno == EBUSY &&
+        ::umount2(lower_dir.c_str(), MNT_DETACH) == 0) {
+      log_.warn("{} busy, detached lazily", lower_dir);
     }
 
     // Unmount SquashFS from lowerdir

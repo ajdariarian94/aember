@@ -603,6 +603,10 @@ def _shutdown(system: System, signal: str, action: str, kernel_says: str) -> Non
             raise vm.fail(f"QEMU exited {code}")
         if "reboot(2) failed" in vm.console.text[start:]:
             raise vm.fail("reboot(2) failed")
+        # Regression: the tmpfs on <rootfs>-lower/tmp kept the SquashFS
+        # busy at every stop; it was only detached lazily.
+        if "busy, detached lazily" in vm.console.text[start:]:
+            raise vm.fail("a container mount was detached lazily at shutdown")
 
 
 # The key the package-install scenario signs with (a test key: its seed is
