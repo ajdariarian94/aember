@@ -99,6 +99,28 @@ A UI on the framebuffer binds `/dev/fb0` and `/dev/tty0` (Qt's linuxfb then
 switches the console to graphics mode); touch and keys come from
 `/dev/input` (linuxfb's evdev handlers: no libinput needed).
 
+## What a container may not do
+
+Every container runs with `lxc.no_new_privs = 1` (setuid binaries gain
+nothing). From aember-resources v0.1.18, LXC has seccomp and libcap, and the
+board ships a default seccomp profile, `/etc/aember/seccomp/default`
+(LXC's format 2, a denylist for every architecture). A package uses it with
+`lxc.seccomp.profile = /etc/aember/seccomp/default` (aember-build-helper
+writes that line). It refuses what an appliance's app has no business doing,
+since the board owns these:
+
+- loading kernel code or modules: `kexec_*`, `init_module`, `finit_module`,
+  `delete_module`, `bpf`;
+- setting the clock (a host service does it: BusyBox `ntpd`, doc/packages.md): `settimeofday`,
+  `clock_settime`, `clock_adjtime`, `adjtimex`;
+- `swapon`/`swapoff`, `acct`, `open_by_handle_at` (a way out of a bind
+  mount), `perf_event_open`, `userfaultfd`;
+- the kernel keyring (`keyctl`, `add_key`, `request_key`) answers ENOSYS,
+  so libraries fall back the way they do in Docker.
+
+The other calls fail with EPERM. An app that needs one of them can leave the
+line out, or point it at its own profile on the board.
+
 ## Updates
 
 A new version is a new signed package. Dropped into
