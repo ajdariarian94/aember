@@ -179,7 +179,7 @@ the `wifi` package too: `{"packages": ["wifi", "connman"]}`.
 
   ```json
   {"name": "dbus", "executable": "/bin/sh",
-   "args": ["-c", "mkdir -p /run/dbus; [ -s /etc/machine-id ] || dbus-uuidgen > /etc/machine-id; exec /usr/bin/dbus-daemon --system --nofork --nopidfile"],
+   "args": ["-c", "mkdir -p /run/dbus /var/lib/dbus; [ -s /var/lib/dbus/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /var/lib/dbus/machine-id; exec /usr/bin/dbus-daemon --system --nofork --nopidfile"],
    "restart_on_failure": true, "max_restarts": 0, "restart_delay_ms": 2000}
   {"name": "wpa_supplicant", "executable": "/bin/sh",
    "args": ["-c", "while [ ! -S /run/dbus/system_bus_socket ]; do sleep 0.2; done; exec /usr/sbin/wpa_supplicant -u"],

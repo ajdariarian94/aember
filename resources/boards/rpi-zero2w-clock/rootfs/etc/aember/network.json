@@ -1,0 +1,22 @@
+{
+  "ping_target":      "8.8.8.8",
+  "ping_interval_ms": 10000,
+  "ping_retries":     3,
+  "dhcp_timeout_ms":  30000,
+  "dhcp_retries":     3,
+
+  "interfaces": [
+    {
+      "name":     "wlan0",
+      "mode":     "dhcp",
+      "required": false,
+      "dns":      ["1.1.1.1", "8.8.8.8"]
+    },
+    {
+      "name":     "bnep0",
+      "mode":     "dhcp",
+      "required": false,
+      "dns":      ["1.1.1.1", "8.8.8.8"]
+    }
+  ]
+}

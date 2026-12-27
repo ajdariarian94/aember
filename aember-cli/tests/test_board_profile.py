@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,6 +30,37 @@ class BoardProfileTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError) as e:
                 stage_board(root, "arm", "nope", root / "out")
             self.assertIn("known", str(e.exception))
+
+    def test_the_repositorys_boards_are_complete(self):
+        # Every JSON file parses, every service has a config (aember's own
+        # or the board's), and a board's network interfaces exist only once.
+        repo = Path(__file__).resolve().parents[2]
+        own = {
+            json.loads(c.read_text())["name"]
+            for c in (repo / "services").glob("*/config.json")
+        }
+        boards = sorted((repo / "resources" / "boards").glob("*/rootfs"))
+        self.assertTrue(boards)
+        for rootfs in boards:
+            for f in rootfs.rglob("*.json"):
+                json.loads(f.read_text())
+            services = rootfs / "etc/aember/services.json"
+            if services.exists():
+                for entry in json.loads(services.read_text())["services"]:
+                    name = entry["name"]
+                    config = rootfs / "usr/lib/aember/services" / name / "config.json"
+                    self.assertTrue(
+                        name in own or config.exists(),
+                        f"{rootfs.parent.name}: service {name} has no config",
+                    )
+                    if config.exists():
+                        self.assertEqual(json.loads(config.read_text())["name"], name)
+            network = rootfs / "etc/aember/network.json"
+            if network.exists():
+                names = [
+                    i["name"] for i in json.loads(network.read_text())["interfaces"]
+                ]
+                self.assertEqual(len(names), len(set(names)))
 
 
 if __name__ == "__main__":

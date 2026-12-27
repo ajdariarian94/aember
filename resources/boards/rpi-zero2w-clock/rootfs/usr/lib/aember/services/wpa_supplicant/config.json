@@ -1,0 +1,9 @@
+{
+  "name": "wpa_supplicant",
+  "description": "Wi-Fi; networks the clock joins (Settings -> Internet -> Wi-Fi) are kept on the data partition",
+  "executable": "/bin/sh",
+  "args": ["-c", "c=/var/lib/aember-wifi/wpa_supplicant.conf; [ -s $c ] || { mkdir -p /var/lib/aember-wifi; printf 'ctrl_interface=/run/wpa_supplicant\\nupdate_config=1\\ncountry=DE\\n' > $c; }; exec /usr/sbin/wpa_supplicant -i wlan0 -D nl80211 -c $c"],
+  "restart_on_failure": true,
+  "max_restarts": 0,
+  "restart_delay_ms": 3000
+}

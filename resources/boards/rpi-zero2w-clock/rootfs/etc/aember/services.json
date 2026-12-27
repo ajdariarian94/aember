@@ -1,0 +1,9 @@
+{
+  "services": [
+    {"name": "dbus"},
+    {"name": "wpa_supplicant"},
+    {"name": "bluetooth", "dependencies": ["dbus"]},
+    {"name": "aember-netd"},
+    {"name": "aember-containerd"}
+  ]
+}
