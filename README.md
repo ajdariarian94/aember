@@ -38,6 +38,9 @@ the kernel, BusyBox, LXC and the SDKs come prebuilt from
 
 ## Quick start
 
+New to aember? [doc/tutorial.md](doc/tutorial.md) goes from nothing to
+your own app on a Raspberry Pi, updated over the air, in an afternoon.
+
 You need Linux (or WSL2) with Docker and VS Code with Dev Containers
 (`./tools/scripts/prerequisites.sh` checks the host). Open the repository
 in the dev container (it pulls `ghcr.io/ajdariarian94/aember-dev:latest`);
