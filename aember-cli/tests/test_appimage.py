@@ -1,7 +1,10 @@
 """The AppImage builder's pure parts and its two scripts."""
 
+import io
 import struct
 import subprocess
+import tarfile
+import tempfile
 import unittest
 import zlib
 from pathlib import Path
@@ -40,19 +43,54 @@ class PayloadTest(unittest.TestCase):
         self.assertIn("Icon=aember", build.DESKTOP)
         self.assertIn("Terminal=false", build.DESKTOP)  # we open our own window
 
-    def test_glibc_is_never_bundled(self):
-        ldd = (
-            "\tlinux-vdso.so.1 (0x00007ffd)\n"
-            "\tlibXaw.so.7 => /usr/lib/x86_64-linux-gnu/libXaw.so.7 (0x1)\n"
-            "\tlibc.so.6 => /usr/lib/x86_64-linux-gnu/libc.so.6 (0x2)\n"
-            "\tlibm.so.6 => /usr/lib/x86_64-linux-gnu/libm.so.6 (0x3)\n"
-            "\t/lib64/ld-linux-x86-64.so.2 (0x4)\n"
-            "\tlibfontconfig.so.1 => /usr/lib/libfontconfig.so.1 (0x5)\n"
-        )
-        result = subprocess.CompletedProcess([], 0, stdout=ldd)
-        with mock.patch.object(build.subprocess, "run", return_value=result):
-            libs = [p.name for p in build.bundled_libs("/usr/bin/xterm")]
-        self.assertEqual(libs, ["libXaw.so.7", "libfontconfig.so.1"])
+    def test_terminal_script_bundles_xterm_libs_but_never_glibc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "xterm").write_bytes(b"xterm")
+            ldd = ""
+            for name in ("libXaw.so.7", "libc.so.6", "libm.so.6", "libfontconfig.so.1"):
+                (t / name).write_bytes(name.encode())
+                ldd += f"\t{name} => {t / name} (0x1)\n"
+            ldd += "\t/lib64/ld-linux-x86-64.so.2 (0x4)\n"
+            (t / "ldd.txt").write_text(ldd)
+            bin_dir = t / "bin"
+            bin_dir.mkdir()
+            for cmd, body in (
+                ("apt-get", ":"),
+                ("dpkg-query", "echo xterm 372-1"),
+                ("ldd", f"cat {t}/ldd.txt"),
+                ("tar", ":"),
+            ):
+                (bin_dir / cmd).write_text(f"#!/bin/sh\n{body}\n")
+                (bin_dir / cmd).chmod(0o755)
+            script = build.terminal_script().replace("/usr/bin/xterm", str(t / "xterm"))
+            script = script.replace("/out", str(t / "out"))
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+            subprocess.run(["sh", "-c", script], check=True, env=env)
+            self.assertEqual(
+                sorted(p.name for p in (t / "out" / "lib").iterdir()),
+                ["libXaw.so.7", "libfontconfig.so.1"],
+            )
+            self.assertTrue((t / "out" / "xterm").exists())
+
+    def test_terminal_is_fetched_once_and_cached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            (src / "lib").mkdir(parents=True)
+            (src / "xterm").write_bytes(b"x")
+            (src / "lib" / "libXaw.so.7").write_bytes(b"l")
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                tar.add(src, arcname=".")
+            done = subprocess.CompletedProcess([], 0, stdout=buf.getvalue())
+            downloads = Path(tmp) / "downloads"
+            with mock.patch.object(build.subprocess, "run", return_value=done) as run:
+                xterm, libs = build.terminal(downloads)
+                build.terminal(downloads)
+            self.assertEqual(run.call_count, 1)
+            self.assertIn(cfg.TERMINAL_IMAGE, run.call_args.args[0])
+            self.assertEqual(xterm.read_bytes(), b"x")
+            self.assertEqual([p.name for p in libs], ["libXaw.so.7"])
 
 
 class ScriptsTest(unittest.TestCase):
