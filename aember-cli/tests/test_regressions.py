@@ -1,7 +1,6 @@
 """Regression tests for CLI bugs that had none: image building, the
 compile_commands merge, `aember qemu build`, stale build directories."""
 
-import json
 import subprocess
 import tempfile
 import unittest
@@ -15,7 +14,6 @@ from aember.core.context import Context
 from aember.steps.clean.clean import CleanStep
 from aember.steps.cmake import configure
 from aember.steps.packaging import rootfs
-from aember.utils.merge_compile_command import CompileCommandsMerger
 
 
 class GuestfishTest(unittest.TestCase):
@@ -54,22 +52,19 @@ class GuestfishTest(unittest.TestCase):
             self.assertGreater(rootfs.rootfs_size_mb(ctx, tree), 600)
 
 
-class CompileCommandsTest(unittest.TestCase):
-    # Regression: each build merged the merged file back in and appended
-    # another copy of every entry.
-    def test_regression_merge_skips_its_output_and_dedupes(self):
+class OldSubBuildsTest(unittest.TestCase):
+    # Regression: after the move from three ExternalProjects to one CMake
+    # project, the old sub-build trees (<name>-prefix) stayed in the build
+    # directory with their own compile_commands.json and stale objects.
+    def test_configure_removes_the_external_project_trees(self):
         with tempfile.TemporaryDirectory() as t:
-            ctx = Context(
-                root=Path(t), architecture="x64-poky-linux", build_type="Debug"
-            )
-            build = Path(t) / "build/configure" / ctx.architecture / ctx.variant
-            sub = build / "libs"
-            sub.mkdir(parents=True)
-            entry = {"directory": "/b", "file": "a.cpp", "command": "c++ a.cpp"}
-            (sub / "compile_commands.json").write_text(json.dumps([entry]))
-            for _ in range(3):
-                out = CompileCommandsMerger.merge(ctx)
-            self.assertEqual(json.loads(out.read_text()), [entry])
+            build = Path(t)
+            for name in ("aember-libs", "executables", "services"):
+                (build / f"{name}-prefix" / "src").mkdir(parents=True)
+            (build / "libraries").mkdir()
+            configure.drop_old_sub_builds(build)
+            self.assertEqual(sorted(p.name for p in build.iterdir()), ["libraries"])
+            configure.drop_old_sub_builds(build / "missing")  # nothing to do
 
 
 class QemuBuildTest(unittest.TestCase):

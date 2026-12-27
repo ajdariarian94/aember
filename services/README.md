@@ -17,8 +17,8 @@ netd code at all.
 
 ## Adding a service
 
-Every directory here with a `CMakeLists.txt` is built automatically (the
-`services` ExternalProject in the top-level `CMakeLists.txt`). A minimal
+Every directory here with a `CMakeLists.txt` is built automatically
+(`add_subdirectory(services)` in the top-level `CMakeLists.txt`). A minimal
 service:
 
 ```

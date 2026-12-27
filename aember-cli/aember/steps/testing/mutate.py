@@ -213,19 +213,9 @@ def find_unit(root: Path, name: str) -> Unit | None:
 
 
 def sub_build_dir(root: Path, rel_source: str) -> Path:
-    """The ExternalProject build tree that compiles @p rel_source."""
-    top = rel_source.split("/", 1)[0]
-    name = {"libraries": "aember-libs"}.get(top, top)
-    return (
-        root
-        / "build"
-        / "configure"
-        / TEST_ARCH
-        / "Debug"
-        / f"{name}-prefix"
-        / "src"
-        / f"{name}-build"
-    )
+    """The build tree that compiles @p rel_source: the one CMake project's
+    (libraries, executables and services alike)."""
+    return root / "build" / "configure" / TEST_ARCH / "Debug"
 
 
 def report_markdown(unit: Unit, results: list[Result], root: Path) -> str:
