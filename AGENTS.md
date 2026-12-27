@@ -610,7 +610,7 @@ privileged helper container of the dev image (`steps/launching/chroot.py`).
 builds `build/appimage/aember-x86_64-v<V>.AppImage` from the packed x64
 Release system: aember on a Linux desktop, isolated.
 - Layout: `AppRun` (launcher, as the user), `libexec/aember-sandbox` (root
-  helper), `usr/bin/xterm` + its libraries from the dev image (not glibc),
+  helper), `usr/bin/xterm` + its libraries from Ubuntu 22.04 (pinned image, fetched once with Docker; glibc 2.35, so hosts from 22.04 / Debian 12 on; not glibc itself),
   `usr/bin/slirp4netns` (static, pinned), `rootfs/` (initramfs tree +
   services + overlay). Runtime: uruntime (pinned), which falls back to
   extract-and-run without FUSE; payload SquashFS xz.

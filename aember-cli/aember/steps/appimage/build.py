@@ -17,7 +17,9 @@ The AppImage is the pinned uruntime followed by the AppDir as SquashFS.
 import logging
 import shutil
 import struct
+import io
 import subprocess
+import tarfile
 import zlib
 from pathlib import Path
 
@@ -44,20 +46,50 @@ Categories=Development;System;
 """
 
 
-def bundled_libs(binary: str) -> list[Path]:
-    """The shared libraries @p binary needs, minus the host's own (glibc)."""
-    out = subprocess.run(
-        ["ldd", binary], capture_output=True, text=True, check=True
-    ).stdout
-    libs = []
-    for line in out.splitlines():
-        parts = line.split("=>")
-        name = parts[0].strip().split()[0]
-        if any(name.startswith(h) for h in cfg.HOST_LIBS):
-            continue
-        if len(parts) == 2 and parts[1].strip().startswith("/"):
-            libs.append(Path(parts[1].strip().split()[0]))
-    return libs
+def terminal_script() -> str:
+    """Shell run in TERMINAL_IMAGE: xterm, its libraries (no host ones) as tar."""
+    host = "|".join(f"{h}*" for h in cfg.HOST_LIBS)
+    return (
+        "set -e; export DEBIAN_FRONTEND=noninteractive\n"
+        "apt-get update -qq >/dev/null\n"
+        "apt-get install -y -qq --no-install-recommends xterm >/dev/null\n"
+        "mkdir -p /out/lib && cp /usr/bin/xterm /out/\n"
+        "dpkg-query -W xterm > /out/VERSION\n"
+        "ldd /usr/bin/xterm | awk '/=> \\//{print $3}' | while read -r l; do\n"
+        f'  case "$(basename "$l")" in {host}) ;; *) cp -L "$l" /out/lib/ ;; esac\n'
+        "done\n"
+        "tar -C /out -cf - .\n"
+    )
+
+
+def terminal(downloads: Path) -> tuple[Path, list[Path]]:
+    """xterm and its libraries from TERMINAL_IMAGE (an older glibc), cached."""
+    digest = cfg.TERMINAL_IMAGE.split("@sha256:")[1][:12]
+    out = downloads / f"xterm-{digest}"
+    if not (out / "xterm").exists():
+        log.info("Fetching xterm from %s", cfg.TERMINAL_IMAGE)
+        tmp = out.with_name(out.name + ".part")
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        tar = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--platform",
+                "linux/amd64",
+                cfg.TERMINAL_IMAGE,
+                "sh",
+                "-c",
+                terminal_script(),
+            ],
+            capture_output=True,
+            check=True,
+        ).stdout
+        with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+            t.extractall(tmp, filter="data")
+        tmp.rename(out)
+    return out / "xterm", sorted((out / "lib").iterdir())
 
 
 def icon_png(size: int = 256) -> bytes:
@@ -137,8 +169,9 @@ class AppImageStep(Step):
         shutil.copy2(slirp, appdir / "usr" / "bin" / "slirp4netns")
         (appdir / "usr" / "bin" / "slirp4netns").chmod(0o755)
 
-        shutil.copy2(cfg.TERMINAL, appdir / "usr" / "bin" / "xterm")
-        for lib in bundled_libs(cfg.TERMINAL):
+        xterm, xterm_libs = terminal(downloads)
+        shutil.copy2(xterm, appdir / "usr" / "bin" / "xterm")
+        for lib in xterm_libs:
             shutil.copy2(lib, appdir / "usr" / "lib" / lib.name)
         libs = len(list((appdir / "usr" / "lib").iterdir()))
         log.info("Window: xterm + %d libraries", libs)
