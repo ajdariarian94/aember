@@ -178,7 +178,7 @@ aember-resources (`../aember-resources`,
 <https://github.com/ajdariarian94/aember-resources>) builds the low-level
 pieces with kas/Yocto and publishes them as assets of the GitHub release
 `v<version>`. The version aember uses is pinned in
-`aember-cli/aember/config/resources.py` (`RESOURCES_VERSION`, now `0.1.17`;
+`aember-cli/aember/config/resources.py` (`RESOURCES_VERSION`, now `0.1.18`;
 all 8 targets, with the opt-in packages).
 
 `aember fetch-resources` (also the first step of `aember qemu build`,
