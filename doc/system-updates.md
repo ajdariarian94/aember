@@ -46,7 +46,7 @@ time, so a system update never touches what the device keeps.
 | `commit_after_s` | 30 | how long it must be healthy before it's committed |
 | `health_timeout_s` | 300 | a trial that isn't healthy by then is rebooted |
 | `allow_unsigned` | false | accept unsigned system images (development boards) |
-| `require_containers` | true | healthy means every container runs too, not only the services |
+| `require_containers` | true | healthy means every container runs too, not only the services (one that is `disabled` on purpose is fine) |
 
 The board must also start `aember-updated` (its `services.json`); the pack
 fails otherwise, as nothing would ever commit an update.

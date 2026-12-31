@@ -176,6 +176,12 @@ there after a reboot and after a system update, which replaces
 `/etc/aember/containers.json`. If both name a container, the entry in `/etc`
 counts. `allow_unsigned` and `bridges` are read from `/etc` only.
 
+**Stopping for good.** `{"op": "disable", "name": n}` stops a container and
+remembers it in `/var/lib/aember/disabled.json`: it stays stopped after a
+reboot (state `disabled`), and an update installs without starting it, until
+`{"op": "enable", "name": n}`. `stop` alone lasts until the next start of
+containerd. `{"op": "reboot"}` and `{"op": "poweroff"}` stop the whole device.
+
 ## network.json
 
 ```json

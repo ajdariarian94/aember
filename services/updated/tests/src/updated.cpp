@@ -296,6 +296,15 @@ TEST(UpdatedHealthTest, Rules) {
                       {"name":"c","state":"failed","type":"container"}]})");
   EXPECT_FALSE(up::Healthy(failed_container, true));
   EXPECT_TRUE(up::Healthy(failed_container, false));
+  // Stopped on purpose is healthy, but only a container can be.
+  const auto disabled = [&](const char* type) {
+    return nlohmann::json{
+        {"services",
+         {{{"name", "a"}, {"type", "process"}, {"state", "running"}},
+          {{"name", "b"}, {"type", type}, {"state", "disabled"}}}}};
+  };
+  EXPECT_TRUE(up::Healthy(disabled("container"), true));
+  EXPECT_FALSE(up::Healthy(disabled("process"), true));
   EXPECT_FALSE(up::Healthy(
       j(R"({"services":[{"name":"n","state":"restarting","type":"process"}]})"),
       false));

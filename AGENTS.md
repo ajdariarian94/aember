@@ -146,7 +146,10 @@ image at all. A crash in them never takes PID 1 down.
     failed start schedules a restart like any other. The aember-fleet
     agent (container) binds `/run/aember-containerd` to update container
     images: stop, swap the SquashFS, start (a start mounts the image
-    again). Any container given that directory controls all containers.
+    again). `disable`/`enable` (stopped across reboots,
+    `/var/lib/aember/disabled.json`, state `disabled`; `aember-updated`
+    counts it as healthy), `reboot`/`poweroff` (signals to PID 1, only when
+    it is containerd's parent). Any container given that directory controls all containers.
   - containerd's `pthread_atfork` child handler unblocks all signals:
     liblxc forks without exec and gives the container init the caller's
     mask, so with containerd's signalfd mask nothing in a container got

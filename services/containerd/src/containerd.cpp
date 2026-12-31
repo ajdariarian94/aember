@@ -284,6 +284,32 @@ int RunContainerd(const ContainerdOptions& options) {
     if (!of_board.contains(name))
       board.containers.push_back({.name = name, .dependencies = {}});
   }
+  // The ones somebody stopped for good (control.h "disable").
+  std::vector<std::string> disabled;
+  if (auto loaded = LoadAddedContainers(options.disabled_json)) {
+    disabled = std::move(*loaded);
+  } else {
+    log.error("{}; kept as {}.broken", loaded.error(), options.disabled_json);
+    std::filesystem::rename(
+        options.disabled_json, options.disabled_json + ".broken", ec);
+  }
+  const auto is_disabled = [&](std::string_view name) {
+    return std::ranges::contains(disabled, name);
+  };
+  const auto save_disabled =
+      [&](const std::string& name,
+          bool disable) -> std::expected<void, std::string> {
+    if (is_disabled(name) == disable) return {};
+    auto list = disabled;
+    if (disable) {
+      list.push_back(name);
+    } else {
+      std::erase(list, name);
+    }
+    auto ok = SaveAddedContainers(options.disabled_json, list);
+    if (ok) disabled = std::move(list);
+    return ok;
+  };
   const auto is_added = [&](const std::string& name) {
     return !of_board.contains(name) && std::ranges::contains(added, name);
   };
@@ -324,7 +350,12 @@ int RunContainerd(const ContainerdOptions& options) {
     }
     containers.AddContainer(*cfg);
     names.push_back(name);
-    if (containers.Adopt(name)) {
+    const bool adopted = containers.Adopt(name);
+    if (is_disabled(name)) {
+      if (adopted) containers.StopContainer(name);  // cut off before the stop
+      log.info("container '{}' is disabled: not started", name);
+      report(name, "disabled");
+    } else if (adopted) {
       graph.SetRunning(name, true);
     } else {
       graph.Want(name);
@@ -384,6 +415,10 @@ int RunContainerd(const ContainerdOptions& options) {
         replace;
     std::function<std::expected<void, std::string>(std::string_view)> add,
         remove;
+    std::function<bool(std::string_view)> disabled;
+    std::function<std::expected<void, std::string>(std::string_view, bool)>
+        set_disabled;
+    std::function<std::expected<void, std::string>(bool)> shutdown;
     [[nodiscard]] std::vector<Entry> List() const override { return list(); }
     [[nodiscard]] bool Has(std::string_view n) const override { return has(n); }
     bool Stop(std::string_view n) override { return stop(n); }
@@ -400,13 +435,25 @@ int RunContainerd(const ContainerdOptions& options) {
     std::expected<void, std::string> Remove(std::string_view n) override {
       return remove(n);
     }
+    [[nodiscard]] bool Disabled(std::string_view n) const override {
+      return disabled(n);
+    }
+    std::expected<void, std::string> SetDisabled(std::string_view n,
+                                                 bool disable) override {
+      return set_disabled(n, disable);
+    }
+    std::expected<void, std::string> Shutdown(bool power_off) override {
+      return shutdown(power_off);
+    }
   } control;
   control.list = [&] {
     std::vector<ControlTarget::Entry> list(names.size());
     std::ranges::transform(names, list.begin(), [&](const std::string& name) {
       return ControlTarget::Entry{
           name,
-          ContainerStateToString(containers.GetContainerState(name)),
+          is_disabled(name)
+              ? "disabled"
+              : ContainerStateToString(containers.GetContainerState(name)),
           is_added(name)};
     });
     return list;
@@ -421,6 +468,7 @@ int RunContainerd(const ContainerdOptions& options) {
     graph.SetRunning(name, false);
     return ok;
   };
+  control.disabled = is_disabled;
   control.start = [&](std::string_view n) {
     const std::string name{n};
     restart_at.erase(name);
@@ -433,6 +481,33 @@ int RunContainerd(const ContainerdOptions& options) {
     graph.SetRunning(name, ok);
     if (!ok) schedule_restart(name);
     return ok;
+  };
+  control.set_disabled = [&](std::string_view n,
+                             bool disable) -> std::expected<void, std::string> {
+    const std::string name{n};
+    if (graph.IsStarting(name)) return std::unexpected("it is starting");
+    // Remembered first: cut off here, the next start stops it.
+    if (auto ok = save_disabled(name, disable); !ok) return ok;
+    if (disable) {
+      if (!control.stop(name)) {
+        return std::unexpected("it could not be stopped");
+      }
+      report(name, "disabled");
+    } else if (!control.start(name)) {
+      return std::unexpected("it doesn't start; trying again");
+    }
+    return {};
+  };
+  control.shutdown = [&](bool power_off) -> std::expected<void, std::string> {
+    // Only aember's PID 1 (it gave us the channel) knows these signals.
+    if (!channel.Valid() || channel.Closed() || ::getppid() != 1) {
+      return std::unexpected("not started by aember's PID 1");
+    }
+    log.info("{} requested", power_off ? "poweroff" : "reboot");
+    if (::kill(1, power_off ? SIGUSR2 : SIGTERM) != 0) {
+      return std::unexpected(std::system_category().message(errno));
+    }
+    return {};
   };
   // An update (install) or a rollback: the container stops, its directory
   // changes, it starts again with the config that is there now.
@@ -470,7 +545,11 @@ int RunContainerd(const ContainerdOptions& options) {
     } else if (result) {
       result = std::unexpected(cfg.error());
     }
-    control.start(name);
+    if (is_disabled(name)) {
+      report(name, "disabled");
+    } else {
+      control.start(name);
+    }
     return result;
   };
   // The order of the steps: spec/tla/AddedContainers.tla. Listed only once
@@ -539,6 +618,8 @@ int RunContainerd(const ContainerdOptions& options) {
       }
       added = std::move(list);
     }
+    // Added again later, it starts.
+    if (auto ok = save_disabled(name, false); !ok) log.warn("{}", ok.error());
     if (containers.HasContainer(name)) containers.RemoveContainer(name);
     graph.Remove(name);
     std::erase(names, name);

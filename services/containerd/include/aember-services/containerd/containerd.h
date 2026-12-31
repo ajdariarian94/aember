@@ -38,6 +38,8 @@ struct ContainerdOptions {
   std::string packages_root = "/var/lib/aember";
   /// Containers added while the device ran (added-containers.h).
   std::string added_json = "/var/lib/aember/containers.json";
+  /// Containers that stay stopped (control.h "disable"), the same format.
+  std::string disabled_json = "/var/lib/aember/disabled.json";
   /// .aember files to install at start (then removed).
   std::string inbox = "/var/lib/aember/packages";
   /// Public keys (*.pub) packages may be signed with.

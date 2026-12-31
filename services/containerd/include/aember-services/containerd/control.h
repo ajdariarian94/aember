@@ -24,6 +24,14 @@
  *                                 delete it. The image's own stay. Also
  *                                 cleans up after an add that was cut off.
  *
+ *   {"op": "disable", "name": n} stop it and keep it stopped, also after a
+ *                                 reboot (state "disabled"): start and
+ *                                 restart are refused, an install doesn't
+ *                                 start it
+ *   {"op": "enable",  "name": n} the opposite: start it
+ *   {"op": "reboot"} | {"op": "poweroff"}  the whole device (answered, then
+ *                                 PID 1 stops everything)
+ *
  * A stop through the socket is a requested stop: no restart_policy restart
  * follows until a start. A container that is bind-mounted the socket's
  * directory can control every container, so only trusted ones get it.
@@ -61,6 +69,13 @@ class ControlTarget {
   virtual std::expected<void, std::string> Add(std::string_view name) = 0;
   /// Stop, forget and delete an added container, or what is left of one.
   virtual std::expected<void, std::string> Remove(std::string_view name) = 0;
+  /// Stopped until it is enabled again?
+  [[nodiscard]] virtual bool Disabled(std::string_view name) const = 0;
+  /// Remember it (across reboots), then stop or start it.
+  virtual std::expected<void, std::string> SetDisabled(std::string_view name,
+                                                       bool disabled) = 0;
+  /// Reboot (or power off) the device.
+  virtual std::expected<void, std::string> Shutdown(bool power_off) = 0;
 };
 
 /// The answer to one request (never throws).

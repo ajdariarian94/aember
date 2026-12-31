@@ -44,6 +44,17 @@ struct Target final : aember::containerd::ControlTarget {
     Check(name);
     return {};
   }
+  [[nodiscard]] bool Disabled(std::string_view name) const override {
+    const auto it = states.find(name);
+    if (it == states.end()) fuzz::Fail("asked about an unknown container");
+    return it->second == "disabled";
+  }
+  std::expected<void, std::string> SetDisabled(std::string_view name,
+                                               bool disabled) override {
+    Set(name, disabled ? "disabled" : "running");
+    return {};
+  }
+  std::expected<void, std::string> Shutdown(bool) override { return {}; }
   /// The name becomes a path that is written or deleted.
   static void Check(std::string_view name) {
     if (name.empty() || name.front() == '.' ||

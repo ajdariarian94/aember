@@ -66,6 +66,21 @@ struct FakeTarget final : ControlTarget {
     if (fail) return std::unexpected("it is part of the system image");
     return {};
   }
+  [[nodiscard]] bool Disabled(std::string_view name) const override {
+    return states.at(std::string{name}) == "disabled";
+  }
+  std::expected<void, std::string> SetDisabled(std::string_view name,
+                                               bool disabled) override {
+    calls.push_back((disabled ? "disable " : "enable ") + std::string{name});
+    if (fail) return std::unexpected("it is starting");
+    states[std::string{name}] = disabled ? "disabled" : "running";
+    return {};
+  }
+  std::expected<void, std::string> Shutdown(bool power_off) override {
+    calls.emplace_back(power_off ? "poweroff" : "reboot");
+    if (fail) return std::unexpected("not started by aember's PID 1");
+    return {};
+  }
 };
 
 TEST(ControlTest, InstallAndRollbackSayWhyTheyFailed) {
@@ -123,6 +138,38 @@ TEST(ControlTest, StopStartRestart) {
   EXPECT_EQ(t.calls,
             (std::vector<std::string>{
                 "stop web", "start db", "stop web", "start web"}));
+}
+
+TEST(ControlTest, ADisabledContainerOnlyStartsWhenEnabled) {
+  FakeTarget t;
+  const auto ask = [&](const char* op) {
+    return HandleControlRequest({{"op", op}, {"name", "web"}}, t);
+  };
+  EXPECT_TRUE(ask("disable")["ok"]);
+  EXPECT_FALSE(ask("start")["ok"]);
+  EXPECT_FALSE(ask("restart")["ok"]);
+  EXPECT_TRUE(ask("stop")["ok"]);  // it is stopped
+  t.states["web"] = "disabled";
+  EXPECT_TRUE(ask("enable")["ok"]);
+  EXPECT_TRUE(ask("restart")["ok"]);
+  EXPECT_EQ(
+      t.calls,
+      (std::vector<std::string>{
+          "disable web", "stop web", "enable web", "stop web", "start web"}));
+  t.fail = true;
+  EXPECT_NE(ask("disable")["error"].get<std::string>().find("starting"),
+            std::string::npos);
+  EXPECT_FALSE(
+      HandleControlRequest({{"op", "disable"}, {"name", "nope"}}, t)["ok"]);
+}
+
+TEST(ControlTest, RebootAndPoweroffNeedNoName) {
+  FakeTarget t;
+  EXPECT_TRUE(HandleControlRequest({{"op", "reboot"}}, t)["ok"]);
+  EXPECT_TRUE(HandleControlRequest({{"op", "poweroff"}}, t)["ok"]);
+  EXPECT_EQ(t.calls, (std::vector<std::string>{"reboot", "poweroff"}));
+  t.fail = true;
+  EXPECT_FALSE(HandleControlRequest({{"op", "reboot"}}, t)["ok"]);
 }
 
 TEST(ControlTest, BadRequestsAreAnsweredNotThrown) {
