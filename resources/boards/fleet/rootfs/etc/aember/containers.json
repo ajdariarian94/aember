@@ -1,0 +1,14 @@
+{
+  "containers": [
+    {
+      "name": "aember-auth",
+      "repo": "ajdariarian94/aember-auth",
+      "version": "0.1.1"
+    },
+    {
+      "name": "aember-fleet-agent",
+      "repo": "ajdariarian94/aember-fleet",
+      "version": "0.1.1"
+    }
+  ]
+}

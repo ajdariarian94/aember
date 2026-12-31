@@ -1,5 +1,7 @@
 # aember/cli/base/pack.py
 
+from pathlib import Path
+
 import typer  # type: ignore
 from aember.config.architecture import Architecture
 from aember.config.build_type import BuildType
@@ -31,6 +33,13 @@ def pack(
         help="Board profile: resources/boards/<board>/rootfs over the "
         "architecture's (e.g. its own modules.json)",
     ),
+    overlays: list[Path] = typer.Option(
+        [],
+        "--overlay",
+        help="A directory copied over the image's files, after the board's: "
+        "what belongs to one installation and not in this repository, e.g. "
+        "etc/aember/auth/auth.json (repeatable)",
+    ),
     services: str = typer.Option(
         None,
         "--services",
@@ -49,6 +58,7 @@ def pack(
         build_tests=build_tests,
     )
     ctx.data["board"] = board
+    ctx.data["overlays"] = overlays
     try:
         ctx.data["services"] = parse_services(services)
     except ValueError as e:
