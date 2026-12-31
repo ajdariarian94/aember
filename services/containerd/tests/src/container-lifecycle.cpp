@@ -54,6 +54,7 @@ struct Fake {
   bool start_ok = true;
   bool shutdown_ok = true;
   bool stop_ok = true;
+  bool dies_at_once = false;  // starts, but its init is gone right after
   pid_t init = -1;
   std::vector<std::string> argv;
   std::map<std::string, std::string> config;
@@ -111,6 +112,7 @@ bool FakeStart(lxc_container* c, int /*useinit*/, char* const argv[]) {
     ::_exit(127);
   }
   f.init = pid;
+  if (f.dies_at_once) KillInit(f);
   return pid > 0;
 }
 bool FakeShutdown(lxc_container* c, int timeout) {
@@ -349,6 +351,37 @@ TEST_F(ContainerLifecycleTest, ExitOfTheInitIsHandledAndRestarted) {
   ASSERT_TRUE(cm_->StartContainer("crashy"));
   EXPECT_EQ(Fakes()["crashy"].starts, 2);
   EXPECT_TRUE(cm_->IsRunning("crashy"));
+}
+
+// Regression: a container whose init exited before its pid was read counted
+// as running forever, so a fleet's broken update was never rolled back.
+TEST_F(ContainerLifecycleTest, InitThatIsGoneBeforeItIsWatchedIsAnExit) {
+  auto cfg = Config("instant");
+  cfg.restart_policy = aember::containerd::RestartPolicy::kAlways;
+  cfg.restart_delay = 1s;
+  ASSERT_TRUE(cm_->AddContainer(cfg));
+  Fakes()["instant"].dies_at_once = true;
+  ASSERT_TRUE(cm_->StartContainer("instant"));  // LXC says it started
+  EXPECT_FALSE(cm_->GetInitPid("instant"));     // nothing to watch
+  EXPECT_TRUE(cm_->HandleGone("instant"));
+  EXPECT_FALSE(cm_->IsRunning("instant"));
+  EXPECT_TRUE(Saw("instant", State::kFailed));
+  EXPECT_EQ(Fakes()["instant"].handles, 0);
+  EXPECT_EQ(cm_->NextRestart("instant"),
+            std::optional<std::chrono::seconds>{1s});
+  EXPECT_FALSE(cm_->HandleGone("instant"));  // once
+}
+
+TEST_F(ContainerLifecycleTest, GoneAfterItsPidWasRead) {
+  ASSERT_TRUE(cm_->AddContainer(Config("late")));
+  ASSERT_TRUE(cm_->StartContainer("late"));
+  const pid_t init = Fakes()["late"].init;
+  EXPECT_FALSE(cm_->HandleGone("late"));  // it runs
+  EXPECT_TRUE(cm_->IsRunning("late"));
+  KillInit(Fakes()["late"]);
+  EXPECT_TRUE(cm_->HandleGone("late"));
+  EXPECT_FALSE(cm_->HandleExit(init, 1));  // its pid is forgotten
+  EXPECT_FALSE(cm_->HandleGone("unknown"));
 }
 
 TEST_F(ContainerLifecycleTest, StopAllStopsEveryRunningContainer) {

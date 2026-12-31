@@ -99,6 +99,13 @@ class ContainerManager {
    */
   bool HandleExit(pid_t pid, int exit_code);
 
+  /**
+   * For a container that counts as running but has no init to watch: if LXC
+   * says it isn't running, its init exited before anybody could watch it.
+   * Handled like an unexpected exit (kFailed). Returns whether it was gone.
+   */
+  bool HandleGone(std::string_view name);
+
   /// After an exit (HandleExit): the delay before starting @p name again,
   /// or nullopt (policy "no", stop requested, attempts used up). Counts
   /// the attempt.
@@ -140,6 +147,8 @@ class ContainerManager {
   bool Start(ContainerEntry& e);
   bool Stop(ContainerEntry& e);
   void Release(ContainerEntry& e);
+  /// Its init is gone: release it, stopped or failed (mutex_ held).
+  void Exited(ContainerEntry& e, pid_t pid, int exit_code);
 
   // ---------------------------------------------------------------------------
   // Helpers

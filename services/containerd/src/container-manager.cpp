@@ -243,28 +243,40 @@ bool ContainerManager::HandleExit(pid_t pid, int exit_code) {
   const std::string name = std::move(it->second);
   pid_to_name_.erase(it);
 
-  auto* e = Find(name);
-  if (!e) { return true; }
+  if (auto* e = Find(name)) Exited(*e, pid, exit_code);
+  return true;
+}
 
-  const bool was_stopping = (e->state == ContainerState::kStopping);
-  if (std::chrono::steady_clock::now() - e->started_at >= kStableRun) {
-    e->restarts = 0;  // it ran fine for a while: a fresh failure
+bool ContainerManager::HandleGone(std::string_view name) {
+  std::lock_guard lock{mutex_};
+  auto* e = Find(name);
+  if (!e || e->state != ContainerState::kRunning) return false;
+  if (e->lxc && e->lxc->is_running(e->lxc)) return false;
+  // Its pid may be known (the init exited after the start read it).
+  std::erase_if(pid_to_name_, [&](const auto& p) { return p.second == name; });
+  Exited(*e, -1, 1);
+  return true;
+}
+
+void ContainerManager::Exited(ContainerEntry& e, pid_t pid, int exit_code) {
+  const std::string& name = e.config.name;
+  const bool was_stopping = (e.state == ContainerState::kStopping);
+  if (std::chrono::steady_clock::now() - e.started_at >= kStableRun) {
+    e.restarts = 0;  // it ran fine for a while: a fresh failure
   }
-  Release(*e);
+  Release(e);
 
   if (was_stopping || exit_code == 0) {
-    SetState(*e, ContainerState::kStopped);
+    SetState(e, ContainerState::kStopped);
     log_.info(
         "Container '{}' (pid {}) stopped (exit_code={})", name, pid, exit_code);
   } else {
-    SetState(*e, ContainerState::kFailed);
+    SetState(e, ContainerState::kFailed);
     log_.warn("Container '{}' (pid {}) exited unexpectedly (exit_code={})",
               name,
               pid,
               exit_code);
   }
-
-  return true;
 }
 
 std::optional<std::chrono::seconds> ContainerManager::NextRestart(
