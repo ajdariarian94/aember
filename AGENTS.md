@@ -560,6 +560,11 @@ service, a missing dependency, or containers without `aember-containerd`;
 without `aember-updated` the image gets one root partition instead of A/B
 slots (a warning says so).
 
+**Containers by repository and version** (`steps/packaging/fetch_containers.py`):
+a containers.json entry with `"repo": "owner/name", "version": "0.1.1"` is
+downloaded from that release by the pack step into the staged copy, always
+signature-checked (doc/configuration.md). `check_resources` skips them.
+
 **Raspberry Pi 4 / Zero 2 W: `aember rpi image | flash | launch`**
 (`steps/rpi/`, `config/rpi.py`). The aarch64 build boots on a Pi 4 and a
 Pi Zero 2 W from the same SD card (the same kernel; `config.txt`'s `[pi4]`

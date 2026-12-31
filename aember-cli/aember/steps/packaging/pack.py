@@ -14,6 +14,7 @@ from aember.utils.packages import listed_packages
 from aember.utils.services import SERVICES_DIR, service_config, service_names
 
 from .busybox import install_busybox
+from .fetch_containers import fetch_containers, fetched_entries
 from .initramfs import create_initramfs_tree, pack_initramfs
 from .libs import copy_runtime_libs, strip_libs
 from .modules import copy_kernel_modules
@@ -336,7 +337,12 @@ class PackStep(Step):
         self.prepare_dirs(package_dir, initramfs_root)
         services = ctx.data.get("services")
         containers = ctx.data.get("containers", True)
-        if ctx.data.get("board") or services is not None or not containers:
+        if (
+            ctx.data.get("board")
+            or services is not None
+            or not containers
+            or fetched_entries(self.overlay_dir(ctx))
+        ):
             ctx.data["board_overlay"] = stage_board(
                 ctx.root,
                 ctx.architecture,
@@ -344,6 +350,11 @@ class PackStep(Step):
                 package_dir / "board_overlay",
             )
             apply_selection(ctx.data["board_overlay"], ctx.root, services, containers)
+            fetch_containers(
+                ctx.data["board_overlay"],
+                ctx.architecture,
+                ctx.root / "build" / "downloads" / "containers",
+            )
 
         # Only the containers containers.json lists (also for the Pi/USB
         # images and the AppImage, which use this tree). First, so a missing
