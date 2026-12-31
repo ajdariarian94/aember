@@ -29,6 +29,9 @@ my-fleet/etc/aember/fleet/fleet.json  {"release_public_key": "<the server's data
 aember app pack --board fleet --overlay my-fleet
 ```
 
+For a server on this machine, `tools/fleet-device.sh` does all of this and
+boots the device in QEMU.
+
 Without a `join_token` in auth.json every device can have the same image: it
 shows up on the page and waits to be claimed. Containers from the fleet must
 be signed by a key in `etc/aember/keys` (the overlay can add yours).

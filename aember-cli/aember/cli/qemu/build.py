@@ -1,5 +1,7 @@
 # aember/cli/qemu/build.py
 
+from pathlib import Path
+
 import typer  # type: ignore
 from aember.config.architecture import Architecture
 from aember.config.build_type import BuildType
@@ -29,6 +31,14 @@ def build_qemu(
         "--with-tests/--no-tests",
         help="Enable unit tests (forces x64 Debug build type)",
     ),
+    board: str = typer.Option(
+        None, "--board", help="Board profile, as in `aember app pack`"
+    ),
+    overlays: list[Path] = typer.Option(
+        [],
+        "--overlay",
+        help="Files of one installation, as in `aember app pack` (repeatable)",
+    ),
 ):
     # Tests always require x64 Debug
     if build_tests:
@@ -40,6 +50,8 @@ def build_qemu(
         build_type=build_type.value,
         build_tests=build_tests,
     )
+    ctx.data["board"] = board
+    ctx.data["overlays"] = overlays
 
     steps = []
 
