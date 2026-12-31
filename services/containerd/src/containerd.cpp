@@ -58,6 +58,7 @@ namespace {
 
 /// containerd's poll timeout when nothing is due (doc/performance.md).
 constexpr int kIdleTickMs = 10'000;
+constexpr int kWatchRetryMs = 200;
 
 using aember::containerd::ContainerState;
 using aember::containerd::ContainerStateToString;
@@ -646,14 +647,26 @@ int RunContainerd(const ContainerdOptions& options) {
   // Watch each running container's init: a pidfd works for processes that
   // aren't our children (the init is the LXC monitor's child).
   std::map<std::string, std::pair<pid_t, int>> watched;  // name -> pid, fd
+  // Returns false when one couldn't be watched yet: look again soon.
   const auto watch_running = [&] {
+    bool all = true;
     for (const auto& name : names) {
       if (watched.contains(name) || !containers.IsRunning(name)) continue;
       const auto pid = containers.GetInitPid(name);
-      if (!pid) continue;
-      const int fd = PidfdOpen(*pid);
-      if (fd >= 0) watched[name] = {*pid, fd};
+      const int fd = pid ? PidfdOpen(*pid) : -1;
+      if (fd >= 0) {
+        watched[name] = {*pid, fd};
+      } else if (containers.HandleGone(name)) {
+        // It exited before we could watch it. Without this it would count as
+        // running forever: never restarted, a broken update never undone.
+        log.info("container '{}' exited right after its start", name);
+        graph.SetRunning(name, false);
+        schedule_restart(name);
+      } else {
+        all = false;
+      }
     }
+    return all;
   };
 
   // The loop reads PID 1's channel from here on.
@@ -669,7 +682,7 @@ int RunContainerd(const ContainerdOptions& options) {
   while (!stop) {
     finish_jobs();
     launch_ready();
-    watch_running();
+    const bool all_watched = watch_running();
     // Ready once the first wave is through: nothing starting, nothing more
     // that can start now (an entry waiting for a failed one keeps waiting).
     if (!ready_sent && !graph.Busy()) {
@@ -682,6 +695,7 @@ int RunContainerd(const ContainerdOptions& options) {
     // the control socket, a finished start, a container init's pidfd); the
     // timeout is only the next due restart, or a safety tick.
     int timeout_ms = reaper.HasUntrackedZombies() ? 1000 : kIdleTickMs;
+    if (!all_watched) timeout_ms = kWatchRetryMs;
     for (const auto& [name, at] : restart_at) {
       const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
                             at - Clock::now())
