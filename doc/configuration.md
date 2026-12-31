@@ -20,6 +20,12 @@ Only what these files list goes into the image: a service's executable, a
 container's SquashFS image and a package's files are packed only while an
 entry names them.
 
+To pack less without editing them: `aember app pack --no-containers` (the OS
+and its services alone) and `aember app pack --services
+aember-netd,aember-containerd` (only these services). Both work with
+`--board` too. Leaving out `aember-updated` gives an image without A/B slots:
+it can't install system updates.
+
 ## services.json
 
 Which services PID 1 starts and what each one needs first. Each service's

@@ -6,6 +6,7 @@ from aember.config.build_type import BuildType
 from aember.core.context import Context
 from aember.core.pipeline import Pipeline
 from aember.steps.packaging.pack import PackStep
+from aember.steps.packaging.selection import parse_services
 
 
 def pack(
@@ -30,6 +31,17 @@ def pack(
         help="Board profile: resources/boards/<board>/rootfs over the "
         "architecture's (e.g. its own modules.json)",
     ),
+    services: str = typer.Option(
+        None,
+        "--services",
+        help="Only these services, comma-separated (e.g. "
+        "aember-netd,aember-containerd), instead of services.json's list",
+    ),
+    containers: bool = typer.Option(
+        True,
+        "--containers/--no-containers",
+        help="With the containers containers.json lists, or none (the OS alone)",
+    ),
 ):
     ctx = Context(
         architecture=architecture.value,
@@ -37,6 +49,11 @@ def pack(
         build_tests=build_tests,
     )
     ctx.data["board"] = board
+    try:
+        ctx.data["services"] = parse_services(services)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    ctx.data["containers"] = containers
 
     Pipeline(
         [

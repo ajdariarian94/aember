@@ -551,6 +551,15 @@ replaces the architecture's. The kernel stays the architecture's one; a
 board picks modules, opt-in packages and (Pi) overlays.
 `rpi-zero2w-clock`: the aember-clock device (`resources/boards/README.md`).
 
+**Choosing what the image has: `aember app pack [--services a,b]
+[--no-containers]`** (`steps/packaging/selection.py`): rewrites
+services.json/containers.json in that staged copy, with or without a board;
+`resources/` stays as it is. `--no-containers` is the OS alone (bridges
+stay, so containers can come later). `--services` fails for an unknown
+service, a missing dependency, or containers without `aember-containerd`;
+without `aember-updated` the image gets one root partition instead of A/B
+slots (a warning says so).
+
 **Raspberry Pi 4 / Zero 2 W: `aember rpi image | flash | launch`**
 (`steps/rpi/`, `config/rpi.py`). The aarch64 build boots on a Pi 4 and a
 Pi Zero 2 W from the same SD card (the same kernel; `config.txt`'s `[pi4]`
