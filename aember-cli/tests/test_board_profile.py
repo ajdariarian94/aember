@@ -23,6 +23,39 @@ class BoardProfileTest(unittest.TestCase):
             # The architecture's own files are untouched.
             self.assertEqual((arch / "modules.json").read_text(), "arch")
 
+    def test_overlays_win_over_the_board_in_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            trees = [
+                root / "resources" / "arm" / "rootfs",
+                root / "resources" / "boards" / "b" / "rootfs",
+                root / "one",
+                root / "two",
+            ]
+            for i, tree in enumerate(trees):
+                tree.mkdir(parents=True)
+                for name in ("a", "b", "c", "d")[i:]:
+                    (tree / name).write_text(str(i))
+            out = stage_board(root, "arm", "b", root / "out", trees[2:])
+            got = {p.name: p.read_text() for p in out.iterdir()}
+            self.assertEqual(got, {"a": "0", "b": "1", "c": "2", "d": "3"})
+            # Without a board too; and one that isn't there stops the pack.
+            out = stage_board(root, "arm", None, root / "out", trees[2:])
+            self.assertEqual((out / "b").read_text(), "0")
+            with self.assertRaises(FileNotFoundError) as e:
+                stage_board(root, "arm", None, root / "out", [root / "nope"])
+            self.assertIn("nope", str(e.exception))
+
+    def test_the_fleet_board_has_only_the_fleet_connection(self):
+        repo = Path(__file__).resolve().parents[2]
+        path = "resources/boards/fleet/rootfs/etc/aember/containers.json"
+        board = json.loads((repo / path).read_text())
+        self.assertEqual(
+            [c["name"] for c in board["containers"]],
+            ["aember-auth", "aember-fleet-agent"],
+        )
+        self.assertNotIn("allow_unsigned", board)
+
     def test_unknown_board_lists_the_known_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

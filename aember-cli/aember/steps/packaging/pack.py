@@ -2,6 +2,7 @@ import gzip
 import json
 import logging
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 from aember.config.libs import SERVICE_DLOPEN_LIBS
@@ -109,10 +110,17 @@ KERNEL_IMAGE_NAMES: dict[str, str] = {
 }
 
 
-def stage_board(root: Path, architecture: str, board: str | None, dest: Path) -> Path:
+def stage_board(
+    root: Path,
+    architecture: str,
+    board: str | None,
+    dest: Path,
+    overlays: Sequence[Path] = (),
+) -> Path:
     """resources/<arch>/rootfs with resources/boards/<board>/rootfs copied
-    over it (a board's file replaces the architecture's), in @p dest; without
-    a board just a copy, for apply_selection() to change."""
+    over it (a board's file replaces the architecture's), then each of
+    @p overlays in turn, in @p dest; with neither just a copy, for
+    apply_selection() to change."""
     board_rootfs = root / "resources" / "boards" / board / "rootfs" if board else None
     if board_rootfs and not board_rootfs.is_dir():
         known = sorted(
@@ -121,6 +129,9 @@ def stage_board(root: Path, architecture: str, board: str | None, dest: Path) ->
         raise FileNotFoundError(
             f"no board profile {board_rootfs} (boards: {', '.join(known) or 'none'})"
         )
+    for tree in overlays:
+        if not tree.is_dir():
+            raise FileNotFoundError(f"--overlay {tree}: no such directory")
     if dest.exists():
         shutil.rmtree(dest)
     arch_rootfs = root / "resources" / architecture / "rootfs"
@@ -129,6 +140,9 @@ def stage_board(root: Path, architecture: str, board: str | None, dest: Path) ->
     if board_rootfs:
         shutil.copytree(board_rootfs, dest, symlinks=True, dirs_exist_ok=True)
         log.info("Board profile %s over %s", board, architecture)
+    for tree in overlays:
+        shutil.copytree(tree, dest, symlinks=True, dirs_exist_ok=True)
+        log.info("Overlay %s", tree)
     return dest
 
 
@@ -140,8 +154,8 @@ class PackStep(Step):
         return ctx.root / "build" / "package" / ctx.architecture / ctx.build_type
 
     def overlay_dir(self, ctx: Context) -> Path:
-        """The architecture's rootfs overlay, or with a board profile or a
-        selection (--services, --no-containers) the copy stage_board() made."""
+        """The architecture's rootfs overlay, or the copy stage_board() made
+        (a board profile, --overlay, --services, --no-containers)."""
         return ctx.data.get("board_overlay") or (
             ctx.root / "resources" / ctx.architecture / "rootfs"
         )
@@ -339,6 +353,7 @@ class PackStep(Step):
         containers = ctx.data.get("containers", True)
         if (
             ctx.data.get("board")
+            or ctx.data.get("overlays")
             or services is not None
             or not containers
             or fetched_entries(self.overlay_dir(ctx))
@@ -348,6 +363,7 @@ class PackStep(Step):
                 ctx.architecture,
                 ctx.data.get("board"),
                 package_dir / "board_overlay",
+                ctx.data.get("overlays") or (),
             )
             apply_selection(ctx.data["board_overlay"], ctx.root, services, containers)
             fetch_containers(
