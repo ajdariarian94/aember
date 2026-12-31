@@ -51,6 +51,21 @@ TEST(DaemonStatusTest, ContainerStates) {
   EXPECT_EQ(s.containers.at("web"), "running");
 }
 
+TEST(DaemonStatusTest, ARemovedContainerIsGone) {
+  DaemonStatus s;
+  for (const char* state : {"running", "removed"}) {
+    const auto u =
+        ApplyDaemonMessage({{"type", "event"},
+                            {"name", "container"},
+                            {"data", {{"name", "web"}, {"state", state}}}},
+                           s);
+    EXPECT_EQ(u.kind, Kind::kContainer);
+    EXPECT_EQ(u.state, state);
+  }
+  EXPECT_TRUE(s.containers.empty());
+  EXPECT_TRUE(s.since_ms.empty());
+}
+
 TEST(DaemonStatusTest, SinceIsWhenTheStateLastChanged) {
   DaemonStatus s;
   const auto event = [](const char* state) {

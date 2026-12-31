@@ -32,6 +32,7 @@ aember_service(
   MAIN
   src/main.cpp
   SOURCES
+  src/added-containers.cpp
   src/container-manager.cpp
   src/container-parser.cpp
   src/container-state.cpp

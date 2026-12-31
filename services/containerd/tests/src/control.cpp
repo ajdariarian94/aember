@@ -56,6 +56,16 @@ struct FakeTarget final : ControlTarget {
     if (fail) return std::unexpected("no previous version");
     return {};
   }
+  std::expected<void, std::string> Add(std::string_view name) override {
+    calls.push_back("add " + std::string{name});
+    if (fail) return std::unexpected("bad signature");
+    return {};
+  }
+  std::expected<void, std::string> Remove(std::string_view name) override {
+    calls.push_back("remove " + std::string{name});
+    if (fail) return std::unexpected("it is part of the system image");
+    return {};
+  }
 };
 
 TEST(ControlTest, InstallAndRollbackSayWhyTheyFailed) {
@@ -73,6 +83,26 @@ TEST(ControlTest, InstallAndRollbackSayWhyTheyFailed) {
   EXPECT_FALSE(
       HandleControlRequest({{"op", "install"}, {"name", "nope"}}, t)["ok"]);
   EXPECT_FALSE(HandleControlRequest({{"op", "install"}}, t)["ok"]);
+}
+
+TEST(ControlTest, AddTakesNewNamesRemoveAlsoLeftovers) {
+  FakeTarget t;
+  EXPECT_TRUE(HandleControlRequest({{"op", "add"}, {"name", "new"}}, t)["ok"]);
+  EXPECT_TRUE(
+      HandleControlRequest({{"op", "remove"}, {"name", "gone"}}, t)["ok"]);
+  EXPECT_EQ(t.calls, (std::vector<std::string>{"add new", "remove gone"}));
+  for (const char* op : {"add", "remove"}) {
+    for (const char* name : {"../etc", "", "packages", "x.prev", "a/b"}) {
+      EXPECT_FALSE(HandleControlRequest({{"op", op}, {"name", name}}, t)["ok"])
+          << op << " " << name;
+    }
+  }
+  EXPECT_FALSE(HandleControlRequest({{"op", "add"}, {"name", "web"}}, t)["ok"]);
+  EXPECT_EQ(t.calls.size(), 2u);  // none of those reached it
+  t.fail = true;
+  const auto a = HandleControlRequest({{"op", "remove"}, {"name", "web"}}, t);
+  EXPECT_NE(a["error"].get<std::string>().find("system image"),
+            std::string::npos);
 }
 
 TEST(ControlTest, ListsContainers) {

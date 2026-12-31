@@ -176,8 +176,8 @@ bool ContainerManager::StartContainer(std::string_view name) {
 
   // Without the lock: mounting and starting take a while, and other
   // containers start meanwhile. Only this entry is touched (the entries
-  // never move: the list is fixed before anything starts), and nothing else
-  // acts on a container that is starting.
+  // never move, see containers_), and nothing else acts on a container that
+  // is starting.
   const bool ok = Create(*e) && Start(*e);
 
   std::lock_guard lock{mutex_};

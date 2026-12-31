@@ -4,7 +4,7 @@
  *        (AnswerControlRequest), against a fake set of containers.
  *        Properties: never crashes or throws; the answer is a JSON object
  *        with a boolean "ok"; nothing outside the known containers is
- *        stopped or started.
+ *        stopped or started; add and remove get only plain names.
  */
 #include <aember-services/containerd/control.h>
 
@@ -34,6 +34,22 @@ struct Target final : aember::containerd::ControlTarget {
   std::expected<void, std::string> Rollback(std::string_view name) override {
     Set(name, "running");
     return std::unexpected("no previous version");
+  }
+  std::expected<void, std::string> Add(std::string_view name) override {
+    if (states.contains(name)) fuzz::Fail("added a known container");
+    Check(name);
+    return {};
+  }
+  std::expected<void, std::string> Remove(std::string_view name) override {
+    Check(name);
+    return {};
+  }
+  /// The name becomes a path that is written or deleted.
+  static void Check(std::string_view name) {
+    if (name.empty() || name.front() == '.' ||
+        name.find('/') != std::string_view::npos) {
+      fuzz::Fail("add/remove with an unsafe name");
+    }
   }
   bool Set(std::string_view name, const char* state) {
     const auto it = states.find(name);

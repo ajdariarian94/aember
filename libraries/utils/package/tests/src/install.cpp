@@ -411,6 +411,24 @@ TEST_F(PackageRecoverTest, OnlyItsOwnNamesAreTouched) {
   EXPECT_FALSE(fs::exists(root + "/.h.new"));
 }
 
+TEST_F(PackageRecoverTest, RemoveLeavesNothingToRecover) {
+  for (const char* dir : {"/x", "/x.prev", "/.x.new", "/xy"}) {
+    fs::create_directories(root + dir);
+    std::ofstream{root + dir + "/package.json"} << "{}";
+  }
+  ASSERT_TRUE(pkg::Remove(root, "x"));
+  std::vector<std::string> notes;
+  pkg::Recover(root, notes);
+  EXPECT_FALSE(fs::exists(root + "/x"));
+  EXPECT_FALSE(fs::exists(root + "/x.prev"));
+  EXPECT_TRUE(fs::exists(root + "/xy"));
+  EXPECT_TRUE(pkg::Remove(root, "x"));  // nothing there: fine
+  for (const char* bad : {"..", "", "packages", "x/../xy"}) {
+    EXPECT_FALSE(pkg::Remove(root, bad)) << bad;
+  }
+  EXPECT_TRUE(fs::exists(root + "/xy"));
+}
+
 TEST_F(PackageRecoverTest, ExchangeSwapsTwoDirectories) {
   fs::create_directories(root + "/x");
   fs::create_directories(root + "/y");

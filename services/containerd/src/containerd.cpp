@@ -14,6 +14,7 @@
 #include <aember-libs/utils/logging/logging.h>
 #include <aember-libs/utils/netlink/netlink.h>
 #include <aember-libs/utils/package/install.h>
+#include <aember-services/containerd/added-containers.h>
 #include <aember-services/containerd/container-manager.h>
 #include <aember-services/containerd/container-parser.h>
 #include <aember-services/containerd/container-state.h>
@@ -35,6 +36,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -266,6 +268,25 @@ int RunContainerd(const ContainerdOptions& options) {
       log.error("{}", loaded.error());
     }
   }
+  // And the ones added to this device since. The board's entry wins: a
+  // system update may bring a container that was added before.
+  std::vector<std::string> added;
+  if (auto loaded = LoadAddedContainers(options.added_json)) {
+    added = std::move(*loaded);
+  } else {
+    log.error("{}; kept as {}.broken", loaded.error(), options.added_json);
+    std::filesystem::rename(
+        options.added_json, options.added_json + ".broken", ec);
+  }
+  std::set<std::string> of_board;
+  for (const auto& node : board.containers) of_board.insert(node.name);
+  for (const auto& name : added) {
+    if (!of_board.contains(name))
+      board.containers.push_back({.name = name, .dependencies = {}});
+  }
+  const auto is_added = [&](const std::string& name) {
+    return !of_board.contains(name) && std::ranges::contains(added, name);
+  };
   // New packages (the image's first boot, an update) before anything runs.
   std::ignore = InstallPackages(options, board.allow_unsigned);
 
@@ -361,6 +382,8 @@ int RunContainerd(const ContainerdOptions& options) {
     std::function<bool(std::string_view)> has, stop, start;
     std::function<std::expected<void, std::string>(std::string_view, bool)>
         replace;
+    std::function<std::expected<void, std::string>(std::string_view)> add,
+        remove;
     [[nodiscard]] std::vector<Entry> List() const override { return list(); }
     [[nodiscard]] bool Has(std::string_view n) const override { return has(n); }
     bool Stop(std::string_view n) override { return stop(n); }
@@ -371,12 +394,20 @@ int RunContainerd(const ContainerdOptions& options) {
     std::expected<void, std::string> Rollback(std::string_view n) override {
       return replace(n, false);
     }
+    std::expected<void, std::string> Add(std::string_view n) override {
+      return add(n);
+    }
+    std::expected<void, std::string> Remove(std::string_view n) override {
+      return remove(n);
+    }
   } control;
   control.list = [&] {
     std::vector<ControlTarget::Entry> list(names.size());
     std::ranges::transform(names, list.begin(), [&](const std::string& name) {
       return ControlTarget::Entry{
-          name, ContainerStateToString(containers.GetContainerState(name))};
+          name,
+          ContainerStateToString(containers.GetContainerState(name)),
+          is_added(name)};
     });
     return list;
   };
@@ -441,6 +472,83 @@ int RunContainerd(const ContainerdOptions& options) {
     }
     control.start(name);
     return result;
+  };
+  // The order of the steps: spec/tla/AddedContainers.tla. Listed only once
+  // it is installed; gone from the list before its files go.
+  control.add = [&](std::string_view n) -> std::expected<void, std::string> {
+    namespace pkg = aember::utils::package;
+    const std::string name{n};
+    if (of_board.contains(name)) {
+      return std::unexpected("it is part of the system image");
+    }
+    const auto package =
+        options.inbox + "/" + name + std::string{pkg::kExtension};
+    const auto undo =
+        [&](const std::string& why) -> std::expected<void, std::string> {
+      ::unlink(package.c_str());  // or the next boot would install it
+      if (auto ok = pkg::Remove(options.packages_root, name); !ok) {
+        log.warn("{}", ok.error());
+      }
+      return std::unexpected(why);
+    };
+    // Listed but not registered: its files were unusable. Start afresh.
+    const auto r = pkg::Install(
+        package, MakeInstallOptions(options, board.allow_unsigned));
+    if (!r) return undo(r.error());
+    const auto cfg = LoadContainerConfig(name, options.packages_root);
+    if (!cfg) return undo(cfg.error());
+    if (!std::ranges::contains(added, name)) {
+      auto list = added;
+      list.push_back(name);
+      if (auto ok = SaveAddedContainers(options.added_json, list); !ok) {
+        return undo(ok.error());
+      }
+      added = std::move(list);
+    }
+    graph.Add(name);
+    containers.AddContainer(*cfg);
+    names.push_back(name);
+    log.info(
+        "added {} ({}, {})",
+        name,
+        r->signed_by ? "signed by " + *r->signed_by : std::string{"unsigned"},
+        r->digest.substr(0, 16));
+    control.start(name);
+    return {};
+  };
+  control.remove = [&](std::string_view n) -> std::expected<void, std::string> {
+    const std::string name{n};
+    if (of_board.contains(name)) {
+      return std::unexpected("it is part of the system image");
+    }
+    if (graph.IsStarting(name)) return std::unexpected("it is starting");
+    if (containers.HasContainer(name)) {
+      restart_at.erase(name);
+      graph.Unwant(name);
+      if (!containers.StopContainer(name)) {
+        return std::unexpected("it could not be stopped");
+      }
+      graph.SetRunning(name, false);
+    }
+    if (std::ranges::contains(added, name)) {
+      auto list = added;
+      std::erase(list, name);
+      if (auto ok = SaveAddedContainers(options.added_json, list); !ok) {
+        control.start(name);  // still listed: as it was
+        return ok;
+      }
+      added = std::move(list);
+    }
+    if (containers.HasContainer(name)) containers.RemoveContainer(name);
+    graph.Remove(name);
+    std::erase(names, name);
+    report(name, "removed");
+    if (auto ok = aember::utils::package::Remove(options.packages_root, name);
+        !ok) {
+      return ok;
+    }
+    log.info("removed {}", name);
+    return {};
   };
   int control_fd = -1;
   if (!options.control_socket.empty()) {
