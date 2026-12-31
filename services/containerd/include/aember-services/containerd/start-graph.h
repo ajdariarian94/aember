@@ -44,6 +44,13 @@ class StartGraph {
 
   explicit StartGraph(const std::vector<Node>& nodes);
 
+  /// One more entry, without dependencies (a container added while the
+  /// device runs). False if there is one with that name.
+  bool Add(const std::string& name);
+  /// Forget @p name. False (and nothing changes) while it is starting or
+  /// another entry depends on it.
+  bool Remove(const std::string& name);
+
   /// Entries skipped at load: name -> why. They never start.
   [[nodiscard]] const std::map<std::string, std::string>& Skipped() const {
     return skipped_;

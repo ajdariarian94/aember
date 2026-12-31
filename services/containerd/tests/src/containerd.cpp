@@ -56,6 +56,7 @@ class ContainerdDaemonTest : public ::testing::Test {
     options_.containers_json = (dir_ / "containers.json").string();
     options_.log_file = (dir_ / "containerd.log").string();
     options_.packages_root = (dir_ / "lib").string();
+    options_.added_json = (dir_ / "lib" / "containers.json").string();
     options_.inbox = (dir_ / "lib" / "packages").string();
     options_.keys_dir = (dir_ / "keys").string();
     options_.control_socket.clear();
@@ -298,6 +299,93 @@ TEST_F(ContainerdDaemonTest, ControlSocketInstallsAndRollsBack) {
   EXPECT_FALSE(a.value("ok", true)) << a.dump();
   EXPECT_EQ(Digest(dir_ / "lib" / "app"), v1);
   EXPECT_EQ(ctrd.Stop(SIGTERM, 15s), std::optional<int>{0});
+}
+
+// A container the image doesn't have: added, there after a restart, removed.
+TEST_F(ContainerdDaemonTest, ControlSocketAddsAndRemovesContainers) {
+  options_.control_socket = (dir_ / "control.sock").string();
+  const auto lib = dir_ / "lib";
+  const auto ask = [&](const char* op, const char* name) {
+    return Ask(options_.control_socket, {{"op", op}, {"name", name}});
+  };
+  const auto list = [&] {
+    return Ask(options_.control_socket, {{"op", "list"}})["containers"];
+  };
+  WritePackage(lib / "packages" / "own.aember", "own", std::nullopt);
+  Config({{"allow_unsigned", true},
+          {"containers", nlohmann::json::array({{{"name", "own"}}})}});
+  {
+    auto ctrd = Run();
+    ASSERT_TRUE(ctrd.Expect("ready", 10s)) << Log();
+    // Nothing waiting: refused, nothing remembered.
+    EXPECT_FALSE(ask("add", "web").value("ok", true));
+    EXPECT_FALSE(fs::exists(options_.added_json));
+
+    WritePackage(lib / "packages" / "web.aember", "web", std::nullopt);
+    const auto a = ask("add", "web");
+    EXPECT_TRUE(a.value("ok", false)) << a.dump() << Log();
+    EXPECT_TRUE(fs::exists(lib / "web" / "package.json"));
+    ASSERT_EQ(list().size(), 2u);
+    EXPECT_EQ(list()[0]["added"], false);
+    EXPECT_EQ(list()[1]["name"], "web");
+    EXPECT_EQ(list()[1]["added"], true);
+    EXPECT_FALSE(ask("add", "web").value("ok", true));  // it is there
+    EXPECT_FALSE(ask("add", "own").value("ok", true));
+    EXPECT_EQ(ctrd.Stop(SIGTERM, 15s), std::optional<int>{0});
+  }
+  {
+    auto ctrd = Run();  // a reboot
+    ASSERT_TRUE(ctrd.Expect("ready", 10s)) << Log();
+    ASSERT_EQ(list().size(), 2u) << Log();
+    // The image's own container stays.
+    const auto own = ask("remove", "own");
+    EXPECT_NE(own.value("error", "").find("system image"), std::string::npos);
+    EXPECT_TRUE(fs::exists(lib / "own" / "package.json"));
+
+    // As after an update.
+    fs::create_directories(lib / "web.prev");
+    const auto a = ask("remove", "web");
+    EXPECT_TRUE(a.value("ok", false)) << a.dump() << Log();
+    EXPECT_EQ(list().size(), 1u);
+    EXPECT_FALSE(fs::exists(lib / "web"));
+    EXPECT_FALSE(fs::exists(lib / "web.prev"));
+    EXPECT_TRUE(ask("remove", "web").value("ok", false));  // asked again
+    // And it can come back.
+    WritePackage(lib / "packages" / "web.aember", "web", std::nullopt);
+    EXPECT_TRUE(ask("add", "web").value("ok", false)) << Log();
+    EXPECT_TRUE(ask("remove", "web").value("ok", false)) << Log();
+    EXPECT_EQ(ctrd.Stop(SIGTERM, 15s), std::optional<int>{0});
+  }
+  EXPECT_EQ(nlohmann::json::parse(ReadFile(options_.added_json))["containers"],
+            nlohmann::json::array());
+}
+
+// The board decides about unsigned packages, not the list of added ones.
+TEST_F(ContainerdDaemonTest, AddRefusesAnUnsignedPackage) {
+  options_.control_socket = (dir_ / "control.sock").string();
+  const auto lib = dir_ / "lib";
+  fs::create_directories(lib);
+  std::ofstream{options_.added_json}
+      << R"({"allow_unsigned": true, "containers": []})";
+  Config({{"containers", nlohmann::json::array()}});
+  auto ctrd = Run();
+  ASSERT_TRUE(ctrd.Expect("ready", 10s)) << Log();
+  WritePackage(lib / "packages" / "web.aember", "web", std::nullopt);
+  const auto a = Ask(options_.control_socket, {{"op", "add"}, {"name", "web"}});
+  EXPECT_FALSE(a.value("ok", true)) << a.dump();
+  EXPECT_FALSE(fs::exists(lib / "web"));
+  EXPECT_FALSE(fs::exists(lib / "packages" / "web.aember"));
+  EXPECT_EQ(ctrd.Stop(SIGTERM, 15s), std::optional<int>{0});
+}
+
+TEST_F(ContainerdDaemonTest, ABrokenListOfAddedContainersIsKeptAside) {
+  fs::create_directories(dir_ / "lib");
+  std::ofstream{options_.added_json} << "{";
+  Config({{"containers", nlohmann::json::array()}});
+  auto ctrd = Run();
+  ASSERT_TRUE(ctrd.Expect("ready", 10s)) << Log();
+  EXPECT_EQ(ctrd.Stop(SIGTERM, 15s), std::optional<int>{0});
+  EXPECT_TRUE(fs::exists(options_.added_json + ".broken")) << Log();
 }
 
 TEST_F(ContainerdDaemonTest, BridgesAreCreatedAndAddressed) {

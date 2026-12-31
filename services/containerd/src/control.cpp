@@ -4,6 +4,7 @@
  */
 #include <aember-libs/utils/ipc/control-socket.h>
 #include <aember-libs/utils/logging/logging.h>
+#include <aember-libs/utils/package/package.h>
 #include <aember-services/containerd/control.h>
 
 #include <algorithm>
@@ -32,18 +33,30 @@ nlohmann::json HandleControlRequest(const nlohmann::json& request,
     auto list = nlohmann::json::array();
     std::ranges::transform(
         entries, std::back_inserter(list), [](const auto& e) {
-          return nlohmann::json{{"name", e.name}, {"state", e.state}};
+          return nlohmann::json{
+              {"name", e.name}, {"state", e.state}, {"added", e.added}};
         });
     return {{"ok", true}, {"containers", std::move(list)}};
   }
   if (op != "stop" && op != "start" && op != "restart" && op != "install" &&
-      op != "rollback") {
+      op != "rollback" && op != "add" && op != "remove") {
     return Error("unknown op '" + op + "'");
   }
   if (!request.contains("name") || !request["name"].is_string()) {
     return Error(op + " needs a \"name\"");
   }
   const auto name = request["name"].get<std::string>();
+  if (op == "add" || op == "remove") {
+    if (!utils::package::ValidName(name)) {
+      return Error("'" + name + "' is not a valid name");
+    }
+    if (op == "add" && target.Has(name)) {
+      return Error("there is a container '" + name + "' already");
+    }
+    const auto done = op == "add" ? target.Add(name) : target.Remove(name);
+    if (!done) return Error(op + " of '" + name + "' failed: " + done.error());
+    return {{"ok", true}};
+  }
   if (!target.Has(name)) return Error("no container '" + name + "'");
   if (op == "install" || op == "rollback") {
     const auto done =

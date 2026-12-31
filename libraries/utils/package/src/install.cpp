@@ -396,6 +396,24 @@ std::expected<void, std::string> Rollback(const std::string& root,
   return SyncDirectory(root);
 }
 
+std::expected<void, std::string> Remove(const std::string& root,
+                                        std::string_view name) {
+  if (!ValidName(name)) {
+    return std::unexpected("'" + std::string{name} + "' is not a valid name");
+  }
+  const auto dest = root + "/" + std::string{name};
+  for (const auto& dir : {root + "/." + std::string{name} + ".new",
+                          dest + ".exchange",
+                          dest + ".prev",
+                          dest}) {
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    if (ec) return std::unexpected("remove " + dir + ": " + ec.message());
+    if (auto ok = SyncDirectory(root); !ok) return ok;
+  }
+  return {};
+}
+
 void Recover(const std::string& root, std::vector<std::string>& notes) {
   std::error_code ec;
   if (!fs::is_directory(root, ec)) return;

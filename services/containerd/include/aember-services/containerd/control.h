@@ -7,7 +7,8 @@
  * directory 0700): one JSON request per connection, one JSON answer.
  *
  *   {"op": "list"}              -> {"ok": true, "containers": [
- *                                     {"name": "...", "state": "running"}]}
+ *                                     {"name": "...", "state": "running",
+ *                                      "added": false}]}
  *   {"op": "stop",    "name": n} -> {"ok": true} | {"ok": false, "error": ...}
  *   {"op": "start",   "name": n}
  *   {"op": "restart", "name": n}
@@ -15,6 +16,13 @@
  *                                 install, start; the old version stays
  *   {"op": "rollback", "name": n} back to the version before: stop, swap,
  *                                 start
+ *
+ *   {"op": "add",     "name": n} a container this device doesn't have yet:
+ *                                 install <inbox>/n.aember, remember it
+ *                                 (added-containers.h), start it
+ *   {"op": "remove",  "name": n} an added one ("added": true): stop, forget,
+ *                                 delete it. The image's own stay. Also
+ *                                 cleans up after an add that was cut off.
  *
  * A stop through the socket is a requested stop: no restart_policy restart
  * follows until a start. A container that is bind-mounted the socket's
@@ -37,6 +45,7 @@ class ControlTarget {
   struct Entry {
     std::string name;
     std::string state;
+    bool added = false;  ///< not the image's: "remove" works
   };
   virtual ~ControlTarget() = default;
   [[nodiscard]] virtual std::vector<Entry> List() const = 0;
@@ -48,6 +57,10 @@ class ControlTarget {
   virtual std::expected<void, std::string> Install(std::string_view name) = 0;
   /// Back to the version before the last install: stop, swap, start.
   virtual std::expected<void, std::string> Rollback(std::string_view name) = 0;
+  /// Install, remember and start a container that Has() doesn't know.
+  virtual std::expected<void, std::string> Add(std::string_view name) = 0;
+  /// Stop, forget and delete an added container, or what is left of one.
+  virtual std::expected<void, std::string> Remove(std::string_view name) = 0;
 };
 
 /// The answer to one request (never throws).

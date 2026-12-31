@@ -25,6 +25,7 @@ fi
 module_for() {
   case "$1" in
     Diamond|DiamondLimited|Cyclic|RestartDuringShutdown) echo MCStartGraph ;;
+    AddRemove|AddListFirst) echo AddedContainers ;;
     *) echo "unknown model $1" >&2; exit 2 ;;
   esac
 }

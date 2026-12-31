@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -153,7 +154,9 @@ class ContainerManager {
   // Members
   // ---------------------------------------------------------------------------
 
-  std::vector<ContainerEntry> containers_;
+  /// A list: a starting container's entry is used without the lock, so it
+  /// must not move when another one is added or removed.
+  std::list<ContainerEntry> containers_;
   std::map<pid_t, std::string> pid_to_name_;  ///< container init PIDs only
 
   mutable std::mutex mutex_;

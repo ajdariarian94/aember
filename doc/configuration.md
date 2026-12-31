@@ -165,7 +165,16 @@ aember-containerd also answers on `/run/aember-containerd/control.sock`
 `{"op": "install", "name": n}` (stop, install the package waiting as
 `/var/lib/aember/packages/<n>.aember`, start; the old version stays as
 `<n>.prev`) and `{"op": "rollback", "name": n}` (stop, swap with `<n>.prev`,
-start). An error answer says why (`"error"`). aember-fleet's agent uses it.
+start). `{"op": "add", "name": n}` installs a container the image doesn't
+have from the same place, starts it and remembers it;
+`{"op": "remove", "name": n}` stops an added one and deletes it (the image's
+own can't be removed; what the app wrote to its `host_dirs` stays). An error answer says why (`"error"`). aember-fleet's agent uses it.
+
+**Added containers.** What `add` installed is listed in
+`/var/lib/aember/containers.json` (only names), on the data partition: it is
+there after a reboot and after a system update, which replaces
+`/etc/aember/containers.json`. If both name a container, the entry in `/etc`
+counts. `allow_unsigned` and `bridges` are read from `/etc` only.
 
 ## network.json
 

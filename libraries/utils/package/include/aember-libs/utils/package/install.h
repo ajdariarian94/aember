@@ -109,6 +109,11 @@ std::expected<InstallResult, std::string> Install(
 std::expected<void, std::string> Rollback(const std::string& root,
                                           std::string_view name);
 
+/// Delete everything of <name>: the previous version first (Recover would
+/// bring it back as <name>), then <name>. Nothing there is no error.
+std::expected<void, std::string> Remove(const std::string& root,
+                                        std::string_view name);
+
 /// Clean up after an install that was cut off: a <name> that is missing
 /// comes back (the complete new version, else the previous one), and
 /// leftover .<name>.new directories go. What it did goes into @p notes.

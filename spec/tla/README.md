@@ -17,6 +17,22 @@ checked against its SHA-256. CI runs the same script (job `tla`). A model
 whose `.cfg` says `EXPECTED TO FAIL` must find a violation: it keeps a bug
 the model found reproducible in the model.
 
+## AddedContainers.tla: a container added to a running device
+
+aember-containerd's `add` and `remove` (`services/containerd/src/containerd.cpp`)
+with power losses at any step and a client that changes its mind.
+
+- `ListedIsInstalled`: no boot finds an entry in
+  `/var/lib/aember/containers.json` without its files. So an add installs
+  first and lists then, a remove the other way round.
+- `RunningIsListed`: a container is stopped before its entry or files go.
+- `Settles` (liveness): in the end the device is as the client wants it, and
+  a removed container left nothing behind (`<name>.prev` goes before
+  `<name>`, or `Recover` would bring it back).
+
+Models: `AddRemove`; `AddListFirst` (**expected to fail**: listed before it
+is installed).
+
 ## StartGraph.tla: start, restart and shutdown
 
 How aember starts the entries of `services.json` (today) and

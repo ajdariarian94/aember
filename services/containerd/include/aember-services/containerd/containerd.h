@@ -36,6 +36,8 @@ struct ContainerdOptions {
   std::string control_socket = "/run/aember-containerd/control.sock";
   /// Installed packages, one directory per container (doc/aember-format.md).
   std::string packages_root = "/var/lib/aember";
+  /// Containers added while the device ran (added-containers.h).
+  std::string added_json = "/var/lib/aember/containers.json";
   /// .aember files to install at start (then removed).
   std::string inbox = "/var/lib/aember/packages";
   /// Public keys (*.pub) packages may be signed with.

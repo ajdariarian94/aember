@@ -53,6 +53,12 @@ DaemonUpdate ApplyDaemonMessage(const nlohmann::json& message,
     update.container = Text(*data, "name");
     update.state = Text(*data, "state");
     if (update.container.empty()) return update;
+    if (update.state == "removed") {  // containerd deleted it
+      status.containers.erase(update.container);
+      status.since_ms.erase(update.container);
+      update.kind = DaemonUpdate::Kind::kContainer;
+      return update;
+    }
     auto& state = status.containers[update.container];
     if (state != update.state) status.since_ms[update.container] = BootTimeMs();
     state = update.state;

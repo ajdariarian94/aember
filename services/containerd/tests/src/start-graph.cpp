@@ -148,6 +148,25 @@ TEST(StartGraphTest, StopOrderIsDependentsFirst) {
   EXPECT_LT(pos("stats"), pos("netd"));
 }
 
+TEST(StartGraphTest, EntriesAddedAndRemovedWhileItRuns) {
+  StartGraph g{{{.name = "db", .dependencies = {}},
+                {.name = "web", .dependencies = {"db"}}}};
+  EXPECT_TRUE(g.Add("app"));
+  EXPECT_FALSE(g.Add("app"));
+  EXPECT_FALSE(g.Add("db"));
+  g.Want("app");
+  EXPECT_EQ(g.TakeReady(), std::vector<std::string>{"app"});
+  EXPECT_FALSE(g.Remove("app"));  // starting
+  g.SetRunning("app", true);
+  EXPECT_EQ(g.StopOrder().size(), 3u);
+  EXPECT_FALSE(g.Remove("db"));  // web needs it
+  EXPECT_TRUE(g.Remove("app"));
+  EXPECT_FALSE(g.Has("app"));
+  EXPECT_FALSE(g.IsRunning("app"));
+  EXPECT_EQ(g.StopOrder(), (std::vector<std::string>{"web", "db"}));
+  EXPECT_TRUE(g.Add("app"));  // again
+}
+
 // The properties, against test-support's reference answers.
 TEST(StartGraphProperty, StartsExactlyTheStartableDependenciesFirst) {
   aember::test::ForAll(500, [](Gen& gen) {

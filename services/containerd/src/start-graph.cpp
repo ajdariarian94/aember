@@ -69,6 +69,28 @@ StartGraph::StartGraph(const std::vector<Node>& nodes) {
   }
 }
 
+bool StartGraph::Add(const std::string& name) {
+  if (Has(name) || skipped_.contains(name)) return false;
+  names_.push_back(name);
+  deps_[name] = {};
+  services_[name] = {};
+  return true;
+}
+
+bool StartGraph::Remove(const std::string& name) {
+  if (IsStarting(name) || std::ranges::any_of(deps_, [&](const auto& entry) {
+        return std::ranges::contains(entry.second, name);
+      })) {
+    return false;
+  }
+  std::erase(names_, name);
+  deps_.erase(name);
+  services_.erase(name);
+  wanted_.erase(name);
+  running_.erase(name);
+  return true;
+}
+
 bool StartGraph::Has(const std::string& name) const {
   return deps_.contains(name);
 }
