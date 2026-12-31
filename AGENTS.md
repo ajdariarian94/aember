@@ -449,8 +449,14 @@ it is gone from the next image.
 git clone https://github.com/ajdariarian94/aember.git   # inside the dev container
 aember app build      # images, aember-resources (kernel/BusyBox/LXC/SDK), vcpkg, configure, build
 aember app pack       # initramfs + rootfs image in build/package/x64-poky-linux/Release/
-aember app launch     # QEMU in xterm; --headless --timeout 30 for a terminal-only check
+aember app launch     # QEMU in xterm; --foreground: no xterm; --headless --timeout 30: no window
 ```
+
+**Only this repository builds the OS or boots it on its own.** App
+repositories build, sign and test their one container; `aember qemu` there
+boots a *released* image with that app in it. A device without apps for a
+local fleet server: `tools/fleet-device.sh` (board `fleet`; the server's
+address and keys come from aember-fleet's `tools/dev-server.sh up`).
 
 `aember app build` = `CheckResources` → `FetchResources` → `ConfigureStep`
 (initialises the `vcpkg` submodule if a plain clone left it empty) →

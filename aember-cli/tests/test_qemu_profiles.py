@@ -1,9 +1,15 @@
 """QEMU command lines built by `aember app launch`."""
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from aember.core.context import Context
+from aember.steps.launching import launch
 from aember.steps.launching.launch import (
     QEMU_PROFILES,
+    LaunchStep,
     extra_kernel_args,
     qmp_args,
 )
@@ -43,6 +49,24 @@ class QemuProfileTest(unittest.TestCase):
             with self.subTest(arch=arch):
                 cmd = replace(profile, display=()).base_cmd("k", "i", "r")
                 self.assertEqual(cmd[-4:], ["-display", "none", "-vga", "none"])
+
+
+class ForegroundTest(unittest.TestCase):
+    def test_window_without_xterm_waits_for_qemu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = Context(architecture="x64-poky-linux", build_type="Release")
+            ctx.root = Path(tmp)
+            ctx.data["foreground"] = True
+            with (
+                mock.patch.object(launch.subprocess, "run") as run,
+                mock.patch.object(launch.subprocess, "Popen") as popen,
+            ):
+                LaunchStep().run(ctx)
+            popen.assert_not_called()
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[0], "qemu-system-x86_64")
+            self.assertEqual(cmd[cmd.index("-display") + 1], "gtk")
+            self.assertIn("chardev:char0", cmd)
 
 
 class ExtraKernelArgsTest(unittest.TestCase):

@@ -354,6 +354,11 @@ class LaunchStep(Step):
         # RELEASE
         # ---------------------------------------------------------------------------
         if ctx.build_type.lower() == "release":
+            if ctx.data.get("foreground"):
+                log.info("Launching QEMU (close its window to stop)")
+                subprocess.run(base_cmd + serial_chardevs)
+                _clean_serial_log(raw_log_path, serial_log_path)
+                return
             log.info("Launching QEMU (release mode)")
             qemu_proc = _xterm("Aember QEMU", base_cmd + serial_chardevs)
             _cleanup_thread(qemu_proc, raw_log_path, serial_log_path)

@@ -24,6 +24,12 @@ def launch(
         "--headless",
         help="Run in this terminal without windows (serial console on stdout)",
     ),
+    foreground: bool = typer.Option(
+        False,
+        "--foreground",
+        help="The QEMU window, with the serial console in this terminal instead "
+        "of an xterm; returns when QEMU is closed (release builds)",
+    ),
     timeout: int = typer.Option(
         None,
         "--timeout",
@@ -56,6 +62,7 @@ def launch(
     ctx = Context(architecture=architecture.value, build_type=build_type.value)
     ctx.data.update(
         headless=headless,
+        foreground=foreground,
         timeout=timeout,
         qmp=qmp,
         debug_shell=debug_shell,

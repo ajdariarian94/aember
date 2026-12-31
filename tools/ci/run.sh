@@ -14,6 +14,8 @@
 # - $AEMBER_CI_DOCKER=1 (optional) passes the host's Docker socket in, with
 #   its group: `aember app pack` builds the rootfs image with guestfish in a
 #   `docker run` of this same image (HOST_ROOT_PATH is the repo's host path).
+# - $AEMBER_RUN_TTY=1 (optional) for a person at a terminal: input and
+#   Ctrl+C reach the command, and it can open windows on this X server.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -38,6 +40,13 @@ fi
 if [ "${AEMBER_CI_DOCKER:-}" = 1 ]; then
   args+=(-v /var/run/docker.sock:/var/run/docker.sock
     --group-add "$(stat -c %g /var/run/docker.sock)")
+fi
+
+if [ "${AEMBER_RUN_TTY:-}" = 1 ]; then
+  args+=(-i --init -e DISPLAY)
+  if [ -t 0 ] && [ -t 1 ]; then args+=(-t); fi
+  if [ -d /tmp/.X11-unix ]; then args+=(-v /tmp/.X11-unix:/tmp/.X11-unix); fi
+  if [ -e /dev/kvm ]; then args+=(--group-add "$(stat -c %g /dev/kvm)"); fi
 fi
 
 # printf %q keeps the arguments intact through bash -c.

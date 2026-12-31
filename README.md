@@ -53,6 +53,12 @@ aember app launch --headless --timeout 60    # boot it in QEMU
 aember app launch --chroot --timeout 60      # or as PID 1 without a VM
 ```
 
+A device for a fleet, with no apps yet: `tools/fleet-device.sh` builds the OS
+with only the fleet connection and boots it (any terminal with Docker;
+start [aember-fleet](https://github.com/ajdariarian94/aember-fleet)'s
+`tools/dev-server.sh up` first). Claim it on the server's page and install
+its containers from there.
+
 Other targets: `--architecture aarch64-poky-linux` (and so on) on each
 command. Devices:
 
