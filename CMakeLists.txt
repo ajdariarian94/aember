@@ -11,7 +11,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS
 # ##############################################################################
 project(
   aember
-  VERSION 0.16.0
+  VERSION 0.16.1
   HOMEPAGE_URL "https://github.com/ajdariarian94/aember.git"
   DESCRIPTION "aember: PID 1, its libraries and services"
   LANGUAGES C
