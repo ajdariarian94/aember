@@ -246,7 +246,10 @@ bool Healthy(const nlohmann::json& status, bool require_containers) {
     if (Text(s, "type", "process") == "container" && !require_containers) {
       return true;
     }
-    return Text(s, "state") == "running";
+    // Disabled: somebody stopped it on purpose, no fault of this system.
+    const auto state = Text(s, "state");
+    return state == "running" ||
+           (state == "disabled" && Text(s, "type") == "container");
   });
 }
 

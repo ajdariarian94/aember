@@ -57,6 +57,7 @@ class ContainerdDaemonTest : public ::testing::Test {
     options_.log_file = (dir_ / "containerd.log").string();
     options_.packages_root = (dir_ / "lib").string();
     options_.added_json = (dir_ / "lib" / "containers.json").string();
+    options_.disabled_json = (dir_ / "lib" / "disabled.json").string();
     options_.inbox = (dir_ / "lib" / "packages").string();
     options_.keys_dir = (dir_ / "keys").string();
     options_.control_socket.clear();
@@ -358,6 +359,56 @@ TEST_F(ContainerdDaemonTest, ControlSocketAddsAndRemovesContainers) {
   }
   EXPECT_EQ(nlohmann::json::parse(ReadFile(options_.added_json))["containers"],
             nlohmann::json::array());
+}
+
+// Stopped for good: also after a restart, and through an update.
+TEST_F(ContainerdDaemonTest, ADisabledContainerStaysStopped) {
+  options_.control_socket = (dir_ / "control.sock").string();
+  const auto lib = dir_ / "lib";
+  const auto ask = [&](const char* op, const char* name) {
+    return Ask(options_.control_socket, {{"op", op}, {"name", name}});
+  };
+  const auto state = [&](const std::string& name) -> std::string {
+    const auto list = Ask(options_.control_socket, {{"op", "list"}});
+    for (const auto& c : list["containers"]) {
+      if (c["name"] == name) return c["state"];
+    }
+    return "";
+  };
+  WritePackage(lib / "packages" / "own.aember", "own", std::nullopt);
+  Config({{"allow_unsigned", true},
+          {"containers", nlohmann::json::array({{{"name", "own"}}})}});
+  {
+    auto ctrd = Run();
+    ASSERT_TRUE(ctrd.Expect("ready", 10s)) << Log();
+    // (It can't really start here and may be busy trying.)
+    bool ok = false;
+    for (int i = 0; i < 50 && !ok; ++i) {
+      ok = ask("disable", "own").value("ok", false);
+      if (!ok) std::this_thread::sleep_for(100ms);
+    }
+    ASSERT_TRUE(ok) << Log();
+    EXPECT_EQ(state("own"), "disabled");
+    EXPECT_FALSE(ask("start", "own").value("ok", true));
+    EXPECT_EQ(ctrd.Stop(SIGTERM, 15s), std::optional<int>{0});
+  }
+  {
+    auto ctrd = Run();
+    ASSERT_TRUE(ctrd.Expect("ready", 10s)) << Log();
+    EXPECT_EQ(state("own"), "disabled");
+    WritePackage(lib / "packages" / "own.aember", "own", std::nullopt);
+    EXPECT_TRUE(ask("install", "own").value("ok", false)) << Log();
+    EXPECT_EQ(state("own"), "disabled");
+    std::ignore = ask("enable", "own");
+    EXPECT_NE(state("own"), "disabled");
+    // Not under aember's PID 1: never signals whatever PID 1 is here.
+    EXPECT_FALSE(
+        Ask(options_.control_socket, {{"op", "reboot"}}).value("ok", true));
+    EXPECT_EQ(ctrd.Stop(SIGTERM, 15s), std::optional<int>{0});
+  }
+  EXPECT_EQ(
+      nlohmann::json::parse(ReadFile(options_.disabled_json))["containers"],
+      nlohmann::json::array());
 }
 
 // The board decides about unsigned packages, not the list of added ones.

@@ -38,8 +38,14 @@ nlohmann::json HandleControlRequest(const nlohmann::json& request,
         });
     return {{"ok", true}, {"containers", std::move(list)}};
   }
+  if (op == "reboot" || op == "poweroff") {
+    const auto done = target.Shutdown(op == "poweroff");
+    if (!done) return Error(op + " failed: " + done.error());
+    return {{"ok", true}};
+  }
   if (op != "stop" && op != "start" && op != "restart" && op != "install" &&
-      op != "rollback" && op != "add" && op != "remove") {
+      op != "rollback" && op != "add" && op != "remove" && op != "disable" &&
+      op != "enable") {
     return Error("unknown op '" + op + "'");
   }
   if (!request.contains("name") || !request["name"].is_string()) {
@@ -63,6 +69,14 @@ nlohmann::json HandleControlRequest(const nlohmann::json& request,
         op == "install" ? target.Install(name) : target.Rollback(name);
     if (!done) return Error(op + " of '" + name + "' failed: " + done.error());
     return {{"ok", true}};
+  }
+  if (op == "disable" || op == "enable") {
+    const auto done = target.SetDisabled(name, op == "disable");
+    if (!done) return Error(op + " of '" + name + "' failed: " + done.error());
+    return {{"ok", true}};
+  }
+  if (op != "stop" && target.Disabled(name)) {
+    return Error("'" + name + "' is disabled: enable it first");
   }
   bool ok = true;
   if (op == "stop" || op == "restart") ok = target.Stop(name);
