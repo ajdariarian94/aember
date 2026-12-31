@@ -21,6 +21,7 @@ from .notices import write_notices
 from .overlay import stage_overlay
 from .packages import package_executables, stage_packages
 from .rootfs import create_rootfs_image
+from .selection import apply_selection
 from .system import (
     check_updated_listed,
     create_ab_images,
@@ -107,11 +108,12 @@ KERNEL_IMAGE_NAMES: dict[str, str] = {
 }
 
 
-def stage_board(root: Path, architecture: str, board: str, dest: Path) -> Path:
+def stage_board(root: Path, architecture: str, board: str | None, dest: Path) -> Path:
     """resources/<arch>/rootfs with resources/boards/<board>/rootfs copied
-    over it (a board's file replaces the architecture's), in @p dest."""
-    board_rootfs = root / "resources" / "boards" / board / "rootfs"
-    if not board_rootfs.is_dir():
+    over it (a board's file replaces the architecture's), in @p dest; without
+    a board just a copy, for apply_selection() to change."""
+    board_rootfs = root / "resources" / "boards" / board / "rootfs" if board else None
+    if board_rootfs and not board_rootfs.is_dir():
         known = sorted(
             p.name for p in (root / "resources" / "boards").glob("*") if p.is_dir()
         )
@@ -123,8 +125,9 @@ def stage_board(root: Path, architecture: str, board: str, dest: Path) -> Path:
     arch_rootfs = root / "resources" / architecture / "rootfs"
     if arch_rootfs.is_dir():
         shutil.copytree(arch_rootfs, dest, symlinks=True)
-    shutil.copytree(board_rootfs, dest, symlinks=True, dirs_exist_ok=True)
-    log.info("Board profile %s over %s", board, architecture)
+    if board_rootfs:
+        shutil.copytree(board_rootfs, dest, symlinks=True, dirs_exist_ok=True)
+        log.info("Board profile %s over %s", board, architecture)
     return dest
 
 
@@ -136,8 +139,8 @@ class PackStep(Step):
         return ctx.root / "build" / "package" / ctx.architecture / ctx.build_type
 
     def overlay_dir(self, ctx: Context) -> Path:
-        """The architecture's rootfs overlay, or with a board profile the
-        merged copy stage_board() made."""
+        """The architecture's rootfs overlay, or with a board profile or a
+        selection (--services, --no-containers) the copy stage_board() made."""
         return ctx.data.get("board_overlay") or (
             ctx.root / "resources" / ctx.architecture / "rootfs"
         )
@@ -331,13 +334,16 @@ class PackStep(Step):
         initramfs_root = package_dir / "initramfs_root"
 
         self.prepare_dirs(package_dir, initramfs_root)
-        if ctx.data.get("board"):
+        services = ctx.data.get("services")
+        containers = ctx.data.get("containers", True)
+        if ctx.data.get("board") or services is not None or not containers:
             ctx.data["board_overlay"] = stage_board(
                 ctx.root,
                 ctx.architecture,
-                ctx.data["board"],
+                ctx.data.get("board"),
                 package_dir / "board_overlay",
             )
+            apply_selection(ctx.data["board_overlay"], ctx.root, services, containers)
 
         # Only the containers containers.json lists (also for the Pi/USB
         # images and the AppImage, which use this tree). First, so a missing
@@ -373,14 +379,16 @@ class PackStep(Step):
         )
 
         services_root = package_dir / "services_root"
-        services = self.copy_services(ctx, services_root)
+        service_files = self.copy_services(ctx, services_root)
         copy_runtime_libs(
             ctx.architecture,
             ctx.root,
             services_root,
-            binaries=services,
+            binaries=service_files,
             dlopen=[
-                lib for s in services for lib in SERVICE_DLOPEN_LIBS.get(s.name, [])
+                lib
+                for s in service_files
+                for lib in SERVICE_DLOPEN_LIBS.get(s.name, [])
             ],
             present_in=initramfs_root,
         )
