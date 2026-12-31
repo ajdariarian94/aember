@@ -69,5 +69,10 @@ def container_files(overlay: Path) -> list[Path]:
 
 
 def missing_images(overlay: Path) -> list[Path]:
-    """The listed packages the overlay doesn't have."""
-    return [f for f in container_files(overlay) if not f.exists()]
+    """The listed packages the overlay doesn't have, without those the pack
+    step downloads itself (steps/packaging/fetch_containers.py)."""
+    return [
+        package_path(overlay, e["name"])
+        for e in read_containers_json(overlay).get("containers", [])
+        if "repo" not in e and not package_path(overlay, e["name"]).exists()
+    ]

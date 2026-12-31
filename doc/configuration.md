@@ -104,6 +104,19 @@ else about a container is in its `.aember` package
 | `containers[].name` | string | required | the container; its package is `<name>.aember`, installed at `/var/lib/aember/<name>/` |
 | `containers[].dependencies` | array of names | `[]` | containers that must run before this one starts (and again before a restart) |
 | `containers[].services` | array of names | `[]` | services (services.json) that must run before this one starts, e.g. `["aember-netd"]` for a container that needs the network at its start; PID 1 tells containerd their states |
+| `containers[].repo`, `containers[].version` | string | none | build time only: `aember app pack` downloads `<name>-<arch>.aember` from this GitHub repository's release `v<version>` |
+
+**From GitHub.** A container's package is taken from the overlay
+(`var/lib/aember/packages/`), or named by repository and version:
+
+```json
+{ "name": "aember-auth", "repo": "ajdariarian94/aember-auth", "version": "0.1.1" }
+```
+
+The version is exact, there is no "latest". A downloaded package must be
+signed by one of the board's `/etc/aember/keys/*.pub`, even with
+`allow_unsigned`, or the pack fails. It replaces a local package of the same
+name. Downloads are kept in `build/downloads/containers/`.
 
 **Start order.** Containers that don't depend on each other start at the
 same time, each in its own thread of aember-containerd; one with
