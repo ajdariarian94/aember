@@ -8,9 +8,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 #include <system_error>
 
 #include <fcntl.h>
@@ -25,15 +27,18 @@ std::expected<std::vector<std::string>, std::string> LoadAddedContainers(
   const auto list = LoadBoardContainers(path);
   if (!list) return std::unexpected(list.error());
   std::vector<std::string> names;
-  names.reserve(list->containers.size());
-  for (const auto& node : list->containers) names.push_back(node.name);
+  std::ranges::transform(
+      list->containers, std::back_inserter(names), &StartGraph::Node::name);
   return names;
 }
 
 std::expected<void, std::string> SaveAddedContainers(
     const std::string& path, const std::vector<std::string>& names) {
   auto list = nlohmann::json::array();
-  for (const auto& name : names) list.push_back({{"name", name}});
+  std::ranges::transform(
+      names, std::back_inserter(list), [](const std::string& name) {
+        return nlohmann::json{{"name", name}};
+      });
   const auto text = nlohmann::json{{"containers", list}}.dump(2) + "\n";
 
   const auto tmp = path + ".tmp";
